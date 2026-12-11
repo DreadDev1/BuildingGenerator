@@ -144,7 +144,12 @@ protected:
 	// ----------------------------------------------------------------
 
 	// Returns the resolved grid size from SizeOverride or RoomData bounds.
-	FIntPoint ResolveRoomGridSize(FRandomStream& Stream) const;
+	// Virtual so AMasterCorridor can treat SizeOverride as the walkable area.
+	virtual FIntPoint ResolveRoomGridSize(FRandomStream& Stream) const;
+
+	// Wall style for one face. Rooms use RoomData->WallData everywhere; AMasterCorridor returns its
+	// end-wall data for the two short faces.
+	virtual const class UWallData* GetWallDataForFace(ERoomFace Face) const;
 
 	// Returns true if the cell at (X, Y) is declared as a door cell in ActivePlacement.
 	bool IsDoorCell(int32 X, int32 Y) const;

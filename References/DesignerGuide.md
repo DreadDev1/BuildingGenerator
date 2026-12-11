@@ -862,6 +862,31 @@ Rules: the footprint must stay on floor cells (inside the wall ring: X 1..SizeX-
 An entry that leaves the floor, overlaps an earlier forced entry, or has no mesh is skipped and the
 DevLog prints why. Room-placement entries are placed before RoomData entries, so they win an overlap.
 
+### Corridors (MasterCorridor)
+
+A MasterCorridor is a straight corridor built like a room (floor, ceiling, walls, doors, forced placements).
+
+1. Place a **MasterCorridor** actor and open **PreviewPlacement**:
+   - **RoomDataAsset** — a CorridorData asset, e.g. `DA_Sci-Fi_A_Corridor` or `DA_Sci-Fi_F_Corridor`.
+   - **SizeOverride** — the **walkable** size in cells, e.g. `20 x 8` (two 4-wide lanes). The walls are built
+     *outside* that area, so 8 means 8 cells to walk in for every pack.
+   - **Doors** — like rooms. Grid coordinates include the wall ring, so the walkable cells are 1..SizeX and
+     1..SizeY and a door's CellOffset counts from that ring (e.g. cells 3..6 of an 8-wide end).
+2. Press **PreviewRoom**.
+
+The long sides use the CorridorData's **WallData**; the two short ends use its **EndWallData** (empty = WallData).
+**CorridorHeightCm** sets the ceiling height (A 465, F 550); 0 uses PreviewRoomHeightCm.
+
+**Run caps** (WallData → RunCaps): for shell walls such as Pack F, the cell at each end of a wall run gets a cap
+(`RunCapModule`, the first `RunCapLength` cm of the cell, facing out of the run) and `RunCapFillerModule` in the
+rest. Author the cap facing -Y; the far end turns it around automatically.
+
+**Pack F shell tops:** each shell wall is two curved pieces, a base and a top turned over to make the ceiling arch.
+Copy the pairings from the Pack F demo map, because the pieces are not all modelled the same way:
+`Wall_BA_4m` + `Wall_B_4m` with Top adjust **Pitch -90**; `Wall_BA_2m` or `Wall_B_2m` + `Wall_B_2m`, and
+`Wall_BA_1m` + `Wall_B_1m`, with Top adjust **Roll 180**. `Wall_B_4m` and `Wall_B_1m` are never used as a base.
+`/Game/ClaudeReview/Corridors_F_Compare` has a slice of the demo map rebuilt next to the test corridors for comparison.
+
 ## 9. Tips and Experiments
 
 This section captures non-obvious usage patterns and experiments worth exploring further.

@@ -839,7 +839,58 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 			Z += (S.Override > 0.f) ? S.Override : Bounds.GetSize().Z;
 		}
 	};
+	// One run end cap: RunCapModule in the corner-side RunCapLength of the cell, turned to face out of
+	// the run; RunCapFillerModule in the rest of the cell. Local +Y points toward higher FacePos on the
+	// South and East faces, toward lower FacePos on North and West (see MakeWallTransform).
+	auto PlaceRunCap = [&](const UWallData& WD, ERoomFace CapFace, int32 CapPos, bool bRunStart)
+	{
+		const float Dir    = (CapFace == ERoomFace::South || CapFace == ERoomFace::East) ? 1.f : -1.f;
+		const float Out    = (bRunStart ? -1.f : 1.f) * Dir;    // local Y sign pointing out of the run
+		const float CapLen = FMath::Clamp(WD.RunCapLength, 1.f, 100.f);
+		const bool  bTurn  = Out > 0.f;                          // caps are authored facing local -Y
+
+		const FWallModule& Cap = WD.RunCapModule;
+		struct FSlot { UStaticMesh* Mesh; const FWallMeshAdjust* Adjust; float Override; };
+		const FSlot Slots[] = {
+			{ Cap.BaseMesh,    &Cap.BaseMeshAdjust,    Cap.BaseMeshStackHeight    },
+			{ Cap.MiddleMesh1, &Cap.MiddleMesh1Adjust, Cap.MiddleMesh1StackHeight },
+			{ Cap.MiddleMesh2, &Cap.MiddleMesh2Adjust, Cap.MiddleMesh2StackHeight },
+			{ Cap.TopMesh,     &Cap.TopMeshAdjust,     0.f                        },
+		};
+		const int32 NumSlots = Cap.bUseBaseMeshOnly ? 1 : UE_ARRAY_COUNT(Slots);
+		const FVector CapOffset = Cap.PlacementOffset + FVector(0.f, Out * (50.f - CapLen * 0.5f), 0.f);
+
+		float Z = 0.f;
+		for (int32 i = 0; i < NumSlots; ++i)
+		{
+			const FSlot& S = Slots[i];
+			if (!IsValid(S.Mesh)) continue;
+
+			FBox Bounds;
+			FTransform Local = MakeSlotTransform(S.Mesh, *S.Adjust, EModuleAlign::Wall, Bounds);
+			if (bTurn)
+			{
+				// Turn 180 degrees around the slot's own centre, so it keeps its depth and height.
+				const FVector C(Bounds.GetCenter().X, Bounds.GetCenter().Y, 0.f);
+				Local = Local * FTransform(-C) * FTransform(FRotator(0.f, 180.f, 0.f)) * FTransform(C);
+			}
+			GetOrCreateWallISMC(S.Mesh)->AddInstance(Local * MakeWallTransform(CapPos, CapFace, 1, Z, CapOffset));
+			Z += (S.Override > 0.f) ? S.Override : Bounds.GetSize().Z;
+		}
+
+		const FWallModule& Fill = WD.RunCapFillerModule;
+		if (IsValid(Fill.BaseMesh))
+		{
+			const FVector FillOffset = Fill.PlacementOffset + FVector(0.f, -Out * CapLen * 0.5f, 0.f);
+			PlaceModuleStack(Fill, EModuleAlign::Wall, [&](float FZ)
+			{
+				return MakeWallTransform(CapPos, CapFace, 1, FZ, FillOffset);
+			});
+		}
+	};
+
 	int32 StacksPlaced     = 0;
+	int32 CapsPlaced       = 0;
 	int32 DoorsPlaced      = 0;
 	int32 ColumnsPlaced    = 0;
 	int32 DoorCellsSkipped = 0;
@@ -857,8 +908,25 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 
 		if (PosMax < PosMin) continue;
 
-		int32 Pos = PosMin;
-		while (Pos <= PosMax)
+		// Wall style for this face (corridors use their end-wall data on the two short faces).
+		const UWallData* FaceWallData = GetWallDataForFace(Face);
+		if (!IsValid(FaceWallData) || FaceWallData->WallModules.IsEmpty())
+		{
+			DevLog->LogImportant(FString::Printf(TEXT("PlaceWallMeshStacks: no wall modules for face %d — face skipped"), static_cast<int32>(Face)), EBGLogCategory::Wall);
+			continue;
+		}
+
+		// Run caps take the first / last cell of the face (next to the corners) unless a door or
+		// column is there.
+		const bool bHasCaps  = IsValid(FaceWallData->RunCapModule.BaseMesh);
+		const bool bCapStart = bHasCaps && !IsBlockedPos(Face, PosMin);
+		const bool bCapEnd   = bHasCaps && PosMax > PosMin && !IsBlockedPos(Face, PosMax);
+		if (bCapStart) { PlaceRunCap(*FaceWallData, Face, PosMin, true);  ++CapsPlaced; }
+		if (bCapEnd)   { PlaceRunCap(*FaceWallData, Face, PosMax, false); ++CapsPlaced; }
+		const int32 LoopMax = PosMax - (bCapEnd ? 1 : 0);
+
+		int32 Pos = PosMin + (bCapStart ? 1 : 0);
+		while (Pos <= LoopMax)
 		{
 			// 1. Column position — only reached when bUseColumns is true on the door's DoorData.
 			//    If ColumnMesh is set, it is placed. If null, the cell is reserved but left empty.
@@ -922,7 +990,7 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 
 			// 4. Regular wall module — count the available run before the next blocked position.
 			int32 Available = 0;
-			for (int32 P = Pos; P <= PosMax; ++P)
+			for (int32 P = Pos; P <= LoopMax; ++P)
 			{
 				if (IsBlockedPos(Face, P)) break;
 				++Available;
@@ -934,7 +1002,7 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 				continue;
 			}
 
-			const FWallModule* Mod = PickWallModule(WallData, Available, Stream);
+			const FWallModule* Mod = PickWallModule(FaceWallData, Available, Stream);
 			if (!Mod)
 			{
 				DevLog->LogCritical(TEXT("PlaceWallMeshStacks: no valid module found — check WallData"));
@@ -992,6 +1060,7 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 	}
 
 	DevLog->LogStatistic(TEXT("Wall stacks placed"),   StacksPlaced,     EBGLogCategory::Wall);
+	DevLog->LogStatistic(TEXT("Run caps placed"),      CapsPlaced,       EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Door meshes placed"),   DoorsPlaced,      EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Column meshes placed"), ColumnsPlaced,    EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Corner pieces placed"), CornersPlaced,    EBGLogCategory::Wall);
@@ -1176,6 +1245,12 @@ FTransform AMasterRoom::MakeCellTransform(int32 X, int32 Y, int32 CellsX, int32 
 // ============================================================
 // Helpers
 // ============================================================
+
+const UWallData* AMasterRoom::GetWallDataForFace(ERoomFace Face) const
+{
+	const URoomData* RoomData = ActivePlacement.RoomDataAsset;
+	return IsValid(RoomData) ? RoomData->WallData.Get() : nullptr;
+}
 
 FIntPoint AMasterRoom::ResolveRoomGridSize(FRandomStream& Stream) const
 {
