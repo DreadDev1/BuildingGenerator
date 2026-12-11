@@ -879,12 +879,14 @@ The long sides use the CorridorData's **WallData**; the two short ends use its *
 
 **Run caps** (WallData → RunCaps): for shell walls such as Pack F, the cell at each end of a wall run gets a cap
 (`RunCapModule`, the first `RunCapLength` cm of the cell, facing out of the run) and `RunCapFillerModule` in the
-rest. Author the cap facing -Y; the far end turns it around automatically.
+rest. Author the cap for the run end at local -Y (the start of the run on South and East faces); the other end
+gets a mirror image of it automatically, the same way the Pack F demo map mirrors its end pieces.
 
 **Pack F shell tops:** each shell wall is two curved pieces, a base and a top turned over to make the ceiling arch.
 Copy the pairings from the Pack F demo map, because the pieces are not all modelled the same way:
 `Wall_BA_4m` + `Wall_B_4m` with Top adjust **Pitch -90**; `Wall_BA_2m` or `Wall_B_2m` + `Wall_B_2m`, and
 `Wall_BA_1m` + `Wall_B_1m`, with Top adjust **Roll 180**. `Wall_B_4m` and `Wall_B_1m` are never used as a base.
+The run cap is `Wall_B_End_05m` as both Base and Top, with Top adjust **Pitch -90**.
 `/Game/ClaudeReview/Corridors_F_Compare` has a slice of the demo map rebuilt next to the test corridors for comparison.
 
 ## 9. Tips and Experiments

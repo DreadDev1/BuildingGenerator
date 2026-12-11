@@ -4,6 +4,7 @@
 #include "RoomData.h"
 #include "WallData.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Math/RandomStream.h"
 
 #if WITH_EDITOR
@@ -835,19 +836,22 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 
 			FBox Bounds;
 			const FTransform Local = MakeSlotTransform(S.Mesh, *S.Adjust, Align, Bounds);
-			GetOrCreateWallISMC(S.Mesh)->AddInstance(Local * MakeBase(Z));
+			const FTransform Xform = Local * MakeBase(Z);
+			GetOrCreateWallISMC(S.Mesh, Xform.GetDeterminant() < 0.f)->AddInstance(Xform);
 			Z += (S.Override > 0.f) ? S.Override : Bounds.GetSize().Z;
 		}
 	};
-	// One run end cap: RunCapModule in the corner-side RunCapLength of the cell, turned to face out of
-	// the run; RunCapFillerModule in the rest of the cell. Local +Y points toward higher FacePos on the
-	// South and East faces, toward lower FacePos on North and West (see MakeWallTransform).
+	// One run end cap: RunCapModule in the corner-side RunCapLength of the cell; RunCapFillerModule in
+	// the rest of the cell. Caps are authored for the run end at local -Y; the cap at the +Y end is a
+	// mirror image along the run (as the Pack F demo map does), so it still faces into the room.
+	// Local +Y points toward higher FacePos on the South and East faces, toward lower FacePos on North
+	// and West (see MakeWallTransform).
 	auto PlaceRunCap = [&](const UWallData& WD, ERoomFace CapFace, int32 CapPos, bool bRunStart)
 	{
 		const float Dir    = (CapFace == ERoomFace::South || CapFace == ERoomFace::East) ? 1.f : -1.f;
 		const float Out    = (bRunStart ? -1.f : 1.f) * Dir;    // local Y sign pointing out of the run
 		const float CapLen = FMath::Clamp(WD.RunCapLength, 1.f, 100.f);
-		const bool  bTurn  = Out > 0.f;                          // caps are authored facing local -Y
+		const bool  bMirror = Out > 0.f;                         // caps are authored for the local -Y end
 
 		const FWallModule& Cap = WD.RunCapModule;
 		struct FSlot { UStaticMesh* Mesh; const FWallMeshAdjust* Adjust; float Override; };
@@ -868,13 +872,17 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 
 			FBox Bounds;
 			FTransform Local = MakeSlotTransform(S.Mesh, *S.Adjust, EModuleAlign::Wall, Bounds);
-			if (bTurn)
+			if (bMirror)
 			{
-				// Turn 180 degrees around the slot's own centre, so it keeps its depth and height.
-				const FVector C(Bounds.GetCenter().X, Bounds.GetCenter().Y, 0.f);
-				Local = Local * FTransform(-C) * FTransform(FRotator(0.f, 180.f, 0.f)) * FTransform(C);
+				// Mirror along the run (local Y) around the slot's own centre. A 180 degree turn would
+				// also flip the depth axis and leave the cap facing out of the room.
+				const FVector C(0.f, Bounds.GetCenter().Y, 0.f);
+				const FMatrix M = Local.ToMatrixWithScale() * FTranslationMatrix(-C)
+					* FScaleMatrix(FVector(1.f, -1.f, 1.f)) * FTranslationMatrix(C);
+				Local.SetFromMatrix(M);
 			}
-			GetOrCreateWallISMC(S.Mesh)->AddInstance(Local * MakeWallTransform(CapPos, CapFace, 1, Z, CapOffset));
+			const FTransform Xform = Local * MakeWallTransform(CapPos, CapFace, 1, Z, CapOffset);
+			GetOrCreateWallISMC(S.Mesh, Xform.GetDeterminant() < 0.f)->AddInstance(Xform);
 			Z += (S.Override > 0.f) ? S.Override : Bounds.GetSize().Z;
 		}
 
@@ -1146,11 +1154,13 @@ UInstancedStaticMeshComponent* AMasterRoom::GetOrCreateCeilingISMC(UStaticMesh* 
 	return NewISMC;
 }
 
-UInstancedStaticMeshComponent* AMasterRoom::GetOrCreateWallISMC(UStaticMesh* Mesh)
+UInstancedStaticMeshComponent* AMasterRoom::GetOrCreateWallISMC(UStaticMesh* Mesh, bool bMirrored)
 {
+	const bool bReverseCulling = bMirrored && IsValid(Mesh) && !Mesh->IsNaniteEnabled();
+
 	for (UInstancedStaticMeshComponent* ISMC : WallISMCPool)
 	{
-		if (IsValid(ISMC) && ISMC->GetStaticMesh() == Mesh)
+		if (IsValid(ISMC) && ISMC->GetStaticMesh() == Mesh && ISMC->IsReverseCulling() == bReverseCulling)
 		{
 			return ISMC;
 		}
@@ -1158,6 +1168,7 @@ UInstancedStaticMeshComponent* AMasterRoom::GetOrCreateWallISMC(UStaticMesh* Mes
 
 	UInstancedStaticMeshComponent* NewISMC = NewObject<UInstancedStaticMeshComponent>(this);
 	NewISMC->SetStaticMesh(Mesh);
+	NewISMC->SetReverseCulling(bReverseCulling);
 	NewISMC->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
 	NewISMC->CreationMethod = EComponentCreationMethod::Instance;
 	AddInstanceComponent(NewISMC);

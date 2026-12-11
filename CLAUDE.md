@@ -306,12 +306,15 @@ cells (wall ring / out of range), or overlaps an earlier forced entry. Wall-modu
 - `AMasterRoom::GetWallDataForFace(Face)` (virtual) picks the wall style per face; the corridor returns
   EndWallData on its end faces. `ResolveRoomGridSize` is virtual.
 - `UWallData::RunCapModule / RunCapFillerModule / RunCapLength`: the first and last cell of each wall run
-  get a cap (authored facing local -Y, turned 180 at the far end around its own centre) plus a filler
+  get a cap (authored for the local -Y end; the +Y end gets it mirrored in local Y around its own centre,
+  as the Pack F demo does — a 180 turn would flip its depth) plus a filler
   for the rest of the cell. Skipped next to doors / columns.
 - Data: `/Game/BuildingKit/ModularSciFiEnv_A/CorridorDetails`, `/Game/BuildingKit/ModularSciFiEnv_F/CorridorDetails`.
   Test level: `/Game/ClaudeReview/Corridors_Phase1`.
 - Pack F WallData pairings copy the demo map: `Wall_B_4m` top = Pitch -90, the other `Wall_B_*` tops = Roll 180;
-  `Wall_B_4m` / `Wall_B_1m` are never bases. `/Game/ClaudeReview/Corridors_F_Compare` = test corridors plus a demo-map
+  `Wall_B_4m` / `Wall_B_1m` are never bases; run cap `Wall_B_End_05m` top = Pitch -90.
+  Mirrored wall instances (negative determinant) go to a separate non-Nanite ISMC with reversed culling
+  (`GetOrCreateWallISMC(Mesh, bMirrored)`); a plain ISM draws them inside out. `/Game/ClaudeReview/Corridors_F_Compare` = test corridors plus a demo-map
   slice rebuilt from the converted meshes (X 1717..3143, Y -4950..-3650) for side-by-side checks.
 
 ## 5. AMasterRoom Generation Sequence
