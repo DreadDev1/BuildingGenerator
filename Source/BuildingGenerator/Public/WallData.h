@@ -19,7 +19,7 @@ struct BUILDINGGENERATOR_API FWallMeshAdjust
 	FRotator Rotation = FRotator::ZeroRotator;
 
 	// Scale applied in the mesh's own space. A negative axis mirrors the mesh (Z = -1 turns it upside down).
-	// Prefer a Rotation for flips where the mesh allows it: mirrored instances can render inside out.
+	// Mirrored wall instances are drawn with reversed culling, so they render the right way out.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MeshAdjust")
 	FVector Scale = FVector::OneVector;
 
@@ -134,6 +134,21 @@ public:
 	// corner) the room interior is toward +X/+Y; PlacementOffset is in that corner space.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "WallData|Corner")
 	FWallModule CornerModule;
+
+	// Run end caps (corridor shells such as Pack F). When RunCapModule.BaseMesh is set, the first and
+	// last cell of every wall run (the cells next to the corners) get a cap instead of a regular module:
+	// RunCapModule fills the corner-side RunCapLength cm of the cell and RunCapFillerModule (optional)
+	// fills the rest. Author the cap facing local -Y (out of the start of the run, X = into the room);
+	// at the other end of the run it is turned 180 degrees around its own centre. A run end next to a
+	// door or column gets no cap. CellsWide and Weight are ignored.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "WallData|RunCaps")
+	FWallModule RunCapModule;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "WallData|RunCaps")
+	FWallModule RunCapFillerModule;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "WallData|RunCaps", meta = (ClampMin = "1.0", ClampMax = "100.0"))
+	float RunCapLength = 50.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "WallData|Exterior")
 	bool bIsExteriorCapable = false;

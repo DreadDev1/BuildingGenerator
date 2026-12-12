@@ -144,7 +144,12 @@ protected:
 	// ----------------------------------------------------------------
 
 	// Returns the resolved grid size from SizeOverride or RoomData bounds.
-	FIntPoint ResolveRoomGridSize(FRandomStream& Stream) const;
+	// Virtual so AMasterCorridor can treat SizeOverride as the walkable area.
+	virtual FIntPoint ResolveRoomGridSize(FRandomStream& Stream) const;
+
+	// Wall style for one face. Rooms use RoomData->WallData everywhere; AMasterCorridor returns its
+	// end-wall data for the two short faces.
+	virtual const class UWallData* GetWallDataForFace(ERoomFace Face) const;
 
 	// Returns true if the cell at (X, Y) is declared as a door cell in ActivePlacement.
 	bool IsDoorCell(int32 X, int32 Y) const;
@@ -218,7 +223,10 @@ private:
 
 	// Returns an existing ISMC from WallISMCPool whose static mesh matches Mesh,
 	// or creates, attaches, and registers a new one if none exists.
-	UInstancedStaticMeshComponent* GetOrCreateWallISMC(UStaticMesh* Mesh);
+	// bMirrored: the instance's transform has a negative determinant (a mirror). Non-Nanite meshes then
+	// get their own ISMC with reversed culling, because an ISM does not flip culling per instance and
+	// would draw mirrored instances inside out. Nanite flips per instance, so it shares the normal ISMC.
+	UInstancedStaticMeshComponent* GetOrCreateWallISMC(UStaticMesh* Mesh, bool bMirrored = false);
 
 	// Returns Door.DoorDataOverride if set; otherwise returns RoomData's default DoorData.
 	// May return null if neither is set — callers must guard with IsValid().
