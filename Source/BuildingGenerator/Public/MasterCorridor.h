@@ -15,7 +15,7 @@ class UCorridorData;
 // ring: the walkable cells are 1..SizeX and 1..SizeY.
 //
 // Long axis: X when SizeX >= SizeY. The two short ends (South / North, or West / East) use
-// UCorridorData::EndWallData when it is set; the long sides use WallData.
+// UCorridorData::EndWallData and EndDoorData when they are set; the long sides use WallData and DoorData.
 UCLASS(Blueprintable, ClassGroup = "BuildingGenerator")
 class BUILDINGGENERATOR_API AMasterCorridor : public AMasterRoom
 {
@@ -37,6 +37,7 @@ public:
 protected:
 	virtual FIntPoint ResolveRoomGridSize(FRandomStream& Stream) const override;
 	virtual const UWallData* GetWallDataForFace(ERoomFace Face) const override;
+	virtual const UDoorData* GetDefaultDoorDataForFace(ERoomFace Face) const override;
 	virtual void PlaceCeilingMeshes_Implementation() override;
 
 private:

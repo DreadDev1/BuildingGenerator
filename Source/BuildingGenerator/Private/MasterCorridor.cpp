@@ -1,6 +1,7 @@
 #include "MasterCorridor.h"
 #include "CorridorData.h"
 #include "WallData.h"
+#include "DoorData.h"
 
 const UCorridorData* AMasterCorridor::GetCorridorData() const
 {
@@ -35,6 +36,16 @@ const UWallData* AMasterCorridor::GetWallDataForFace(ERoomFace Face) const
 		return CD->EndWallData;
 	}
 	return Super::GetWallDataForFace(Face);
+}
+
+const UDoorData* AMasterCorridor::GetDefaultDoorDataForFace(ERoomFace Face) const
+{
+	const UCorridorData* CD = GetCorridorData();
+	if (CD && IsValid(CD->EndDoorData) && IsEndFace(Face))
+	{
+		return CD->EndDoorData;
+	}
+	return Super::GetDefaultDoorDataForFace(Face);
 }
 
 void AMasterCorridor::PlaceCeilingMeshes_Implementation()

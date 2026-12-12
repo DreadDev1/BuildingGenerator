@@ -301,10 +301,18 @@ cells (wall ring / out of range), or overlaps an earlier forced entry. Wall-modu
   `ResolveRoomGridSize` adds one wall-ring cell per side (grid = walkable + 2), and each WallData's
   PlacementOffset pushes deeper walls further out (Pack F shells: -212.5 so the 312.5 cm shell face
   sits on the walkable edge). Long axis = X when SizeX >= SizeY.
-- `UCorridorData : URoomData` adds `EndWallData` (UWallData for the two short ends, empty = WallData)
-  and `CorridorHeightCm` (0 = height passed in).
-- `AMasterRoom::GetWallDataForFace(Face)` (virtual) picks the wall style per face; the corridor returns
-  EndWallData on its end faces. `ResolveRoomGridSize` is virtual.
+- `UCorridorData : URoomData` adds `EndWallData` (UWallData for the two short ends, empty = WallData),
+  `EndDoorData` (UDoorData for doors on the two short ends, empty = DoorData) and `CorridorHeightCm`
+  (0 = height passed in).
+- `AMasterRoom::GetWallDataForFace(Face)` and `GetDefaultDoorDataForFace(Face)` (virtual) pick the wall and
+  door style per face; the corridor returns EndWallData / EndDoorData on its end faces. Door data order:
+  FDoorPlacement::DoorDataOverride, then GetDefaultDoorDataForFace. `ResolveRoomGridSize` is virtual.
+- `UCurvedEndDoorData : UDoorData` (curved-shell doorway in a flat wall, Pack F end walls): `SideCapModule`
+  (FWallModule, stacked like a run cap) + `SideCapLength` (50). PlaceWallMeshStacks puts one cap in each cell
+  next to the door, in the SideCapLength cm touching it, offset by DoorPlacementOffset + the module's
+  PlacementOffset; authored for the door at local +Y, the other side mirrored (shared `PlaceCapStack` with
+  the run caps). Skipped where that cell is a corner, door span, column or run cap. Plain UDoorData is
+  unchanged.
 - `UWallData::RunCapModule / RunCapFillerModule / RunCapLength`: the first and last cell of each wall run
   get a cap (authored for the local -Y end; the +Y end gets it mirrored in local Y around its own centre,
   as the Pack F demo does — a 180 turn would flip its depth) plus a filler
