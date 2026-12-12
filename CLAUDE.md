@@ -311,12 +311,14 @@ cells (wall ring / out of range), or overlaps an earlier forced entry. Wall-modu
   (FWallModule, stacked like a run cap) + `SideCapLength` (50). PlaceWallMeshStacks puts one cap in each cell
   next to the door, in the SideCapLength cm touching it, offset by DoorPlacementOffset + the module's
   PlacementOffset; authored for the door at local +Y, the other side mirrored (shared `PlaceCapStack` with
-  the run caps). Skipped where that cell is a corner, door span, column or run cap. Plain UDoorData is
+  the run caps). A corner cell takes the cap unless WallData has corner geometry; skipped where that cell is a door span, column or run cap. Plain UDoorData is
   unchanged.
 - `UWallData::RunCapModule / RunCapFillerModule / RunCapLength`: the first and last cell of each wall run
   get a cap (authored for the local -Y end; the +Y end gets it mirrored in local Y around its own centre,
   as the Pack F demo does — a 180 turn would flip its depth) plus a filler
-  for the rest of the cell. Skipped next to doors / columns.
+  for the rest of the cell. Skipped next to doors / columns. Known limitation (documented for designers, not
+  coded): a door in the first or last walkable cell of a run replaces that run cap and opens the shell at the
+  end wall, so Pack F side doors use CellOffset 2 .. walkable length - DoorWidth.
 - Data: `/Game/BuildingKit/ModularSciFiEnv_A/CorridorDetails`, `/Game/BuildingKit/ModularSciFiEnv_F/CorridorDetails`.
   Test level: `/Game/ClaudeReview/Corridors_Phase1`.
 - Pack F WallData pairings copy the demo map: `Wall_B_4m` top = Pitch -90, the other `Wall_B_*` tops = Roll 180;

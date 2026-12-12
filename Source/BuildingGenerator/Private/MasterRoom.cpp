@@ -912,6 +912,9 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 	int32 ColumnsPlaced    = 0;
 	int32 DoorCellsSkipped = 0;
 
+	// Door side caps may use a corner cell only when the wall style puts no corner piece there.
+	const bool bCornersHaveGeometry = IsValid(WallData->CornerModule.BaseMesh) || IsValid(WallData->CornerMesh);
+
 	// Process each of the four faces. For North/South, FacePos runs along Y.
 	// For East/West, FacePos runs along X. Corner cells at 0 and FaceLen-1 are excluded.
 	const ERoomFace Faces[] = { ERoomFace::North, ERoomFace::South, ERoomFace::East, ERoomFace::West };
@@ -989,7 +992,8 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 					}
 					// Curved-shell door in a flat wall: close its open sides with a cap in each neighbouring
 					// cell, against the door. The cap on the door's local -Y side is placed as authored (door
-					// toward +Y); the other one is mirrored. Skipped where the neighbouring cell is a corner,
+					// toward +Y); the other one is mirrored. A door against a corner gets its cap in the corner
+					// cell unless the wall style has a corner piece there. Skipped where the neighbouring cell is
 					// another door, a column or a run cap.
 					if (const UCurvedEndDoorData* Curved = Cast<UCurvedEndDoorData>(DData))
 					{
@@ -1002,7 +1006,8 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 							for (int32 Side = 0; Side < 2; ++Side)
 							{
 								const int32 CapPos = Sides[Side];
-								if (CapPos < PosMin || CapPos > PosMax) continue;
+								if (CapPos < PosMin - 1 || CapPos > PosMax + 1) continue;
+								if ((CapPos < PosMin || CapPos > PosMax) && bCornersHaveGeometry) continue;
 								if (IsDoorSpanPos(Face, CapPos) || FindColumnForPos(Face, CapPos)) continue;
 								if ((bCapStart && CapPos == PosMin) || (bCapEnd && CapPos == PosMax)) continue;
 								PlaceCapStack(Curved->SideCapModule, Face, CapPos, CapLen,

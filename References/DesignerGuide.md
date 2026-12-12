@@ -883,6 +883,12 @@ and **EndDoorData** (each empty = the long-side one). A door's own **DoorDataOve
 rest. Author the cap for the run end at local -Y (the start of the run on South and East faces); the other end
 gets a mirror image of it automatically, the same way the Pack F demo map mirrors its end pieces.
 
+> **Pack F doors on the long sides (East / West on a corridor that runs along X):** keep the door off the first
+> and last walkable cell of the wall. Those cells hold the run caps that close the curved shell where it meets the
+> end walls; a door there replaces the cap and leaves an opening at the North or South end. Start at
+> **CellOffset 2**, and keep the door's last cell before the final walkable cell: for a 4-wide door on a corridor
+> 20 cells long, CellOffset **2 to 16**.
+
 **Pack F shell tops:** each shell wall is two curved pieces, a base and a top turned over to make the ceiling arch.
 Copy the pairings from the Pack F demo map, because the pieces are not all modelled the same way:
 `Wall_BA_4m` + `Wall_B_4m` with Top adjust **Pitch -90**; `Wall_BA_2m` or `Wall_B_2m` + `Wall_B_2m`, and
@@ -900,7 +906,8 @@ CurvedEndDoorData) and set it as the CorridorData's **EndDoorData**. It has ever
 
 The caps line up with the door on their own: they use the door's **DoorPlacementOffset**. Use the module's
 **PlacementOffset** only to nudge them. Set the cap up exactly like the run cap; the generator mirrors it for one
-of the two sides. No cap is placed where the neighbouring cell is a corner, another door, a column or a run cap.
+of the two sides. A door against a corner gets its cap in the corner cell, unless the wall style has a corner piece.
+No cap is placed where the neighbouring cell is another door, a column or a run cap.
 
 ## 9. Tips and Experiments
 
