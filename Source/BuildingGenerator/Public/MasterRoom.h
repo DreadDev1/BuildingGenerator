@@ -151,6 +151,10 @@ protected:
 	// end-wall data for the two short faces.
 	virtual const class UWallData* GetWallDataForFace(ERoomFace Face) const;
 
+	// Door style for a door on one face that has no DoorDataOverride. Rooms use RoomData->DoorData
+	// everywhere; AMasterCorridor returns its EndDoorData for the two short faces.
+	virtual const UDoorData* GetDefaultDoorDataForFace(ERoomFace Face) const;
+
 	// Returns true if the cell at (X, Y) is declared as a door cell in ActivePlacement.
 	bool IsDoorCell(int32 X, int32 Y) const;
 
@@ -228,7 +232,8 @@ private:
 	// would draw mirrored instances inside out. Nanite flips per instance, so it shares the normal ISMC.
 	UInstancedStaticMeshComponent* GetOrCreateWallISMC(UStaticMesh* Mesh, bool bMirrored = false);
 
-	// Returns Door.DoorDataOverride if set; otherwise returns RoomData's default DoorData.
+	// Returns Door.DoorDataOverride if set; otherwise GetDefaultDoorDataForFace(Door.Face)
+	// (RoomData's DoorData, or a corridor's EndDoorData on its ends).
 	// May return null if neither is set — callers must guard with IsValid().
 	const UDoorData* GetEffectiveDoorData(const FDoorPlacement& Door) const;
 

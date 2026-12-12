@@ -874,7 +874,8 @@ A MasterCorridor is a straight corridor built like a room (floor, ceiling, walls
      1..SizeY and a door's CellOffset counts from that ring (e.g. cells 3..6 of an 8-wide end).
 2. Press **PreviewRoom**.
 
-The long sides use the CorridorData's **WallData**; the two short ends use its **EndWallData** (empty = WallData).
+The long sides use the CorridorData's **WallData** and **DoorData**; the two short ends use its **EndWallData**
+and **EndDoorData** (each empty = the long-side one). A door's own **DoorDataOverride** still wins.
 **CorridorHeightCm** sets the ceiling height (A 465, F 550); 0 uses PreviewRoomHeightCm.
 
 **Run caps** (WallData → RunCaps): for shell walls such as Pack F, the cell at each end of a wall run gets a cap
@@ -888,6 +889,18 @@ Copy the pairings from the Pack F demo map, because the pieces are not all model
 `Wall_BA_1m` + `Wall_B_1m`, with Top adjust **Roll 180**. `Wall_B_4m` and `Wall_B_1m` are never used as a base.
 The run cap is `Wall_B_End_05m` as both Base and Top, with Top adjust **Pitch -90**.
 `/Game/ClaudeReview/Corridors_F_Compare` has a slice of the demo map rebuilt next to the test corridors for comparison.
+
+**Curved doors in flat walls (CurvedEndDoorData):** Pack F's door (`Wall_BA_4m_Door`) is a piece of the curved
+shell. On the long sides the shell walls next to it hide its curved sides, so a plain DoorData is enough. On the
+flat end walls those sides are open, so use a **CurvedEndDoorData** asset (create it as a Data Asset of class
+CurvedEndDoorData) and set it as the CorridorData's **EndDoorData**. It has everything a DoorData has, plus:
+- **SideCapModule** — the piece that closes each side, set up like the WallData run cap. Pack F: Base
+  `Wall_B_End_05m`, Top `Wall_B_End_05m` with Top adjust **Pitch -90**.
+- **SideCapLength** — how much of the neighbouring cell the cap takes, next to the door (Pack F: 50).
+
+The caps line up with the door on their own: they use the door's **DoorPlacementOffset**. Use the module's
+**PlacementOffset** only to nudge them. Set the cap up exactly like the run cap; the generator mirrors it for one
+of the two sides. No cap is placed where the neighbouring cell is a corner, another door, a column or a run cap.
 
 ## 9. Tips and Experiments
 

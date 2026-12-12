@@ -3,6 +3,7 @@
 #include "BGDevLog.h"
 #include "RoomData.h"
 #include "WallData.h"
+#include "CurvedEndDoorData.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Math/RandomStream.h"
@@ -841,19 +842,16 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 			Z += (S.Override > 0.f) ? S.Override : Bounds.GetSize().Z;
 		}
 	};
-	// One run end cap: RunCapModule in the corner-side RunCapLength of the cell; RunCapFillerModule in
-	// the rest of the cell. Caps are authored for the run end at local -Y; the cap at the +Y end is a
-	// mirror image along the run (as the Pack F demo map does), so it still faces into the room.
-	// Local +Y points toward higher FacePos on the South and East faces, toward lower FacePos on North
-	// and West (see MakeWallTransform).
-	auto PlaceRunCap = [&](const UWallData& WD, ERoomFace CapFace, int32 CapPos, bool bRunStart)
+	// One cap stack (a shell end piece such as Pack F's Wall_B_End_05m): Cap's slots stacked like a wall
+	// module, CapLen cm wide, against the end of cell CapPos given by Side (the local Y sign of that end).
+	// Caps are authored for a shell that continues toward local +Y; bMirror mirrors each slot along the
+	// face (local Y) around its own centre for a shell toward -Y, as the Pack F demo map does, so it still
+	// faces into the room (a 180 degree turn would also flip its depth). BaseOffset is added to the
+	// module's PlacementOffset. Local +Y points toward higher FacePos on the South and East faces, toward
+	// lower FacePos on North and West (see MakeWallTransform).
+	auto PlaceCapStack = [&](const FWallModule& Cap, ERoomFace CapFace, int32 CapPos, float CapLen,
+		float Side, bool bMirror, const FVector& BaseOffset)
 	{
-		const float Dir    = (CapFace == ERoomFace::South || CapFace == ERoomFace::East) ? 1.f : -1.f;
-		const float Out    = (bRunStart ? -1.f : 1.f) * Dir;    // local Y sign pointing out of the run
-		const float CapLen = FMath::Clamp(WD.RunCapLength, 1.f, 100.f);
-		const bool  bMirror = Out > 0.f;                         // caps are authored for the local -Y end
-
-		const FWallModule& Cap = WD.RunCapModule;
 		struct FSlot { UStaticMesh* Mesh; const FWallMeshAdjust* Adjust; float Override; };
 		const FSlot Slots[] = {
 			{ Cap.BaseMesh,    &Cap.BaseMeshAdjust,    Cap.BaseMeshStackHeight    },
@@ -862,7 +860,7 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 			{ Cap.TopMesh,     &Cap.TopMeshAdjust,     0.f                        },
 		};
 		const int32 NumSlots = Cap.bUseBaseMeshOnly ? 1 : UE_ARRAY_COUNT(Slots);
-		const FVector CapOffset = Cap.PlacementOffset + FVector(0.f, Out * (50.f - CapLen * 0.5f), 0.f);
+		const FVector CapOffset = BaseOffset + Cap.PlacementOffset + FVector(0.f, Side * (50.f - CapLen * 0.5f), 0.f);
 
 		float Z = 0.f;
 		for (int32 i = 0; i < NumSlots; ++i)
@@ -874,8 +872,7 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 			FTransform Local = MakeSlotTransform(S.Mesh, *S.Adjust, EModuleAlign::Wall, Bounds);
 			if (bMirror)
 			{
-				// Mirror along the run (local Y) around the slot's own centre. A 180 degree turn would
-				// also flip the depth axis and leave the cap facing out of the room.
+				// Mirror along the face (local Y) around the slot's own centre.
 				const FVector C(0.f, Bounds.GetCenter().Y, 0.f);
 				const FMatrix M = Local.ToMatrixWithScale() * FTranslationMatrix(-C)
 					* FScaleMatrix(FVector(1.f, -1.f, 1.f)) * FTranslationMatrix(C);
@@ -885,6 +882,17 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 			GetOrCreateWallISMC(S.Mesh, Xform.GetDeterminant() < 0.f)->AddInstance(Xform);
 			Z += (S.Override > 0.f) ? S.Override : Bounds.GetSize().Z;
 		}
+	};
+
+	// One run end cap: RunCapModule in the corner-side RunCapLength of the cell (the shell continues away
+	// from the corner, so the cap at a run's local +Y end is mirrored); RunCapFillerModule in the rest of
+	// the cell.
+	auto PlaceRunCap = [&](const UWallData& WD, ERoomFace CapFace, int32 CapPos, bool bRunStart)
+	{
+		const float Dir    = (CapFace == ERoomFace::South || CapFace == ERoomFace::East) ? 1.f : -1.f;
+		const float Out    = (bRunStart ? -1.f : 1.f) * Dir;    // local Y sign pointing out of the run
+		const float CapLen = FMath::Clamp(WD.RunCapLength, 1.f, 100.f);
+		PlaceCapStack(WD.RunCapModule, CapFace, CapPos, CapLen, Out, Out > 0.f, FVector::ZeroVector);
 
 		const FWallModule& Fill = WD.RunCapFillerModule;
 		if (IsValid(Fill.BaseMesh))
@@ -899,6 +907,7 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 
 	int32 StacksPlaced     = 0;
 	int32 CapsPlaced       = 0;
+	int32 DoorSideCaps     = 0;
 	int32 DoorsPlaced      = 0;
 	int32 ColumnsPlaced    = 0;
 	int32 DoorCellsSkipped = 0;
@@ -977,6 +986,30 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 						const FTransform TopLocal = MakeSlotTransform(DData->TopMesh, DData->TopMeshAdjust, EModuleAlign::Wall, TopBounds);
 						GetOrCreateWallISMC(DData->TopMesh)->AddInstance(
 							TopLocal * MakeWallTransform(Pos, Face, Width, TopZ, DData->DoorPlacementOffset));
+					}
+					// Curved-shell door in a flat wall: close its open sides with a cap in each neighbouring
+					// cell, against the door. The cap on the door's local -Y side is placed as authored (door
+					// toward +Y); the other one is mirrored. Skipped where the neighbouring cell is a corner,
+					// another door, a column or a run cap.
+					if (const UCurvedEndDoorData* Curved = Cast<UCurvedEndDoorData>(DData))
+					{
+						if (IsValid(Curved->SideCapModule.BaseMesh))
+						{
+							const float Dir    = (Face == ERoomFace::South || Face == ERoomFace::East) ? 1.f : -1.f;
+							const float CapLen = FMath::Clamp(Curved->SideCapLength, 1.f, 100.f);
+							const int32 Sides[2]   = { Pos - 1, Pos + Width };
+							const float ToDoor[2] = { Dir, -Dir };   // local Y sign from the cap toward the door
+							for (int32 Side = 0; Side < 2; ++Side)
+							{
+								const int32 CapPos = Sides[Side];
+								if (CapPos < PosMin || CapPos > PosMax) continue;
+								if (IsDoorSpanPos(Face, CapPos) || FindColumnForPos(Face, CapPos)) continue;
+								if ((bCapStart && CapPos == PosMin) || (bCapEnd && CapPos == PosMax)) continue;
+								PlaceCapStack(Curved->SideCapModule, Face, CapPos, CapLen,
+									ToDoor[Side], ToDoor[Side] < 0.f, DData->DoorPlacementOffset);
+								++DoorSideCaps;
+							}
+						}
 					}
 					++DoorsPlaced;
 				}
@@ -1070,6 +1103,7 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 	DevLog->LogStatistic(TEXT("Wall stacks placed"),   StacksPlaced,     EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Run caps placed"),      CapsPlaced,       EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Door meshes placed"),   DoorsPlaced,      EBGLogCategory::Wall);
+	DevLog->LogStatistic(TEXT("Door side caps placed"), DoorSideCaps,    EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Column meshes placed"), ColumnsPlaced,    EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Corner pieces placed"), CornersPlaced,    EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Door cells skipped"),   DoorCellsSkipped, EBGLogCategory::Wall);
@@ -1285,6 +1319,11 @@ FIntPoint AMasterRoom::ResolveRoomGridSize(FRandomStream& Stream) const
 const UDoorData* AMasterRoom::GetEffectiveDoorData(const FDoorPlacement& Door) const
 {
 	if (IsValid(Door.DoorDataOverride)) return Door.DoorDataOverride;
+	return GetDefaultDoorDataForFace(Door.Face);
+}
+
+const UDoorData* AMasterRoom::GetDefaultDoorDataForFace(ERoomFace Face) const
+{
 	if (IsValid(ActivePlacement.RoomDataAsset)) return ActivePlacement.RoomDataAsset->DoorData;
 	return nullptr;
 }
