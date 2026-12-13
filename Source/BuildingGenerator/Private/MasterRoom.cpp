@@ -4,6 +4,7 @@
 #include "RoomData.h"
 #include "WallData.h"
 #include "CurvedEndDoorData.h"
+#include "MirroredCeilingData.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Math/RandomStream.h"
@@ -46,6 +47,14 @@ void AMasterRoom::InitializeRoom(const FRoomPlacement& Placement, int32 Seed, in
 	ActivePlacement = Placement;
 	GenerationSeed  = Seed;
 	RoomHeightCm    = FloorRoomHeightCm;
+
+#if WITH_EDITORONLY_DATA
+	// Show what built this room in its Room Settings, so Rebuild Room gives the same room and a designer
+	// can tweak it in place (FloorManager builds every room through here).
+	PreviewPlacement    = Placement;
+	PreviewSeed         = Seed;
+	PreviewRoomHeightCm = FloorRoomHeightCm;
+#endif
 
 	GenerateRoomInterior();
 }
@@ -386,10 +395,33 @@ void AMasterRoom::PlaceFloorMeshes_Implementation()
 			i += Len;
 		}
 	}
+	// Connector passages (FDoorPlacement::ConnectorCells): floor each row in front of the door with this
+	// FloorData's 1 x N tiles. The rows lie outside the grid, between this room and the one attached there.
+	int32 ConnectorCellsFloored = 0;
+	for (const FDoorPlacement& Door : ActivePlacement.Doors)
+	{
+		if (Door.ConnectorCells <= 0) continue;
+		const int32 Width = GetDoorWidthCells(GetEffectiveDoorData(Door));
+		for (int32 K = 0; K < Door.ConnectorCells; ++K)
+		{
+			FIntPoint Start;
+			bool      bAlongY = false;
+			GetConnectorRow(Door, K, Start, bAlongY);
+			const int32 Covered = FillCellRunWithTiles(FloorData->FloorMeshes, bUniform ? UniformEntry : nullptr,
+				Start, bAlongY, Width, 0.f, /*bCeiling*/ false, Stream);
+			ConnectorCellsFloored += Covered;
+			if (Covered < Width)
+			{
+				DevLog->LogImportant(TEXT("PlaceFloorMeshes: no FloorData tile fits a connector row — add a 1x1 entry"), EBGLogCategory::Mesh);
+			}
+		}
+	}
+
 	DevLog->LogStatistic(TEXT("Floor instances placed"),    PlacedCount,   EBGLogCategory::Mesh);
 	DevLog->LogStatistic(TEXT("Fallback 1x1 cells"),        FallbackCount, EBGLogCategory::Mesh);
 	DevLog->LogStatistic(TEXT("Skipped unfillable cells"),  SkippedCount,  EBGLogCategory::Mesh);
 	DevLog->LogStatistic(TEXT("Door threshold pieces"),     ThresholdCount, EBGLogCategory::Mesh);
+	DevLog->LogStatistic(TEXT("Connector floor cells"),     ConnectorCellsFloored, EBGLogCategory::Mesh);
 }
 
 // ============================================================
@@ -439,6 +471,29 @@ void AMasterRoom::PlaceCeilingMeshes_Implementation()
 
 	FRandomStream Stream(GenerationSeed ^ SeedOffset_CeilingFill);
 
+	// UMirroredCeilingData: every tile is turned so its local -Y edge (the edge that sits on the centre line)
+	// faces the centre line across the room's short axis, and tiles on the low half are mirrored across
+	// it, so the two halves meet as mirror images. The orientation is fixed, so AllowRotation is ignored.
+	const bool  bMirrorAcross = CeilingData->IsA<UMirroredCeilingData>();
+	const bool  bAcrossY      = RoomGridSize.Y <= RoomGridSize.X;   // room longer along X: its width runs along Y
+	const float CentreLineCm  = (bAcrossY ? RoomGridSize.Y : RoomGridSize.X) * 50.f;
+	auto AddMirroredTile = [&](const FFloorMeshEntry& E, int32 TX, int32 TY, int32 CX, int32 CY)
+	{
+		// Yaw -90 turns the local -Y edge toward -X when the width runs along X.
+		FTransform Xform = FTransform(E.MeshRotation) * MakeCellTransform(TX, TY, CX, CY, bAcrossY ? 0.f : -90.f, CeilingZ);
+		const FVector TileCentre((TX + CX * 0.5f) * 100.f, (TY + CY * 0.5f) * 100.f, 0.f);
+		const float   Across = bAcrossY ? TileCentre.Y : TileCentre.X;
+		if (Across < CentreLineCm - 1.f)
+		{
+			// Low half: mirror across the axis, around the tile's own centre.
+			const FVector Mirror = bAcrossY ? FVector(1.f, -1.f, 1.f) : FVector(-1.f, 1.f, 1.f);
+			const FMatrix M = Xform.ToMatrixWithScale() * FTranslationMatrix(-TileCentre)
+				* FScaleMatrix(Mirror) * FTranslationMatrix(TileCentre);
+			Xform.SetFromMatrix(M);
+		}
+		GetOrCreateCeilingISMC(E.Mesh, Xform.GetDeterminant() < 0.f)->AddInstance(Xform);
+	};
+
 	// Uniform mode: pick one entry from the weighted pool before the fill loop starts.
 	const bool bUniform = (CeilingData->FillMode == EFloorFillMode::Uniform);
 	const FFloorMeshEntry* UniformEntry = nullptr;
@@ -470,6 +525,24 @@ void AMasterRoom::PlaceCeilingMeshes_Implementation()
 
 	TArray<bool> Claimed;
 	Claimed.Init(false, CellGrid.Num());
+
+	// Mirrored ceilings place tiles in pairs: the same mesh again on the cells mirrored across the centre
+	// line, so the two halves match (the scan reaches the low half first). A tile on the centre line, or
+	// whose mirrored cells are taken, has no partner. Returns the number of tiles placed.
+	auto PlaceMirroredPair = [&](const FFloorMeshEntry& E, int32 TX, int32 TY, int32 CX, int32 CY) -> int32
+	{
+		AddMirroredTile(E, TX, TY, CX, CY);
+		ClaimCells(TX, TY, CX, CY, Claimed);
+		const int32 PX = bAcrossY ? TX : RoomGridSize.X - TX - CX;
+		const int32 PY = bAcrossY ? RoomGridSize.Y - TY - CY : TY;
+		if ((PX != TX || PY != TY) && CanPlaceMesh(PX, PY, CX, CY, Claimed))
+		{
+			AddMirroredTile(E, PX, PY, CX, CY);
+			ClaimCells(PX, PY, CX, CY, Claimed);
+			return 2;
+		}
+		return 1;
+	};
 
 	int32 PlacedCount   = 0;
 	int32 FallbackCount = 0;
@@ -514,6 +587,19 @@ void AMasterRoom::PlaceCeilingMeshes_Implementation()
 
 				const FFloorMeshEntry* Entry = Pool[PickedIdx].Key;
 				Pool.RemoveAtSwap(PickedIdx);
+
+				if (bMirrorAcross)
+				{
+					// Footprint follows the fixed turn: CellsX x CellsY when the width runs along Y, swapped otherwise.
+					const int32 MCX = bAcrossY ? Entry->CellsX : Entry->CellsY;
+					const int32 MCY = bAcrossY ? Entry->CellsY : Entry->CellsX;
+					if (CanPlaceMesh(X, Y, MCX, MCY, Claimed))
+					{
+						PlacedCount += PlaceMirroredPair(*Entry, X, Y, MCX, MCY);
+						bPlaced = true;
+					}
+					continue;
+				}
 
 				const bool bCanRotate = Entry->AllowRotation;
 				const bool bNonSquare = (Entry->CellsX != Entry->CellsY);
@@ -566,9 +652,16 @@ void AMasterRoom::PlaceCeilingMeshes_Implementation()
 			{
 				if (FallbackEntry)
 				{
-					GetOrCreateCeilingISMC(FallbackEntry->Mesh)->AddInstance(FTransform(FallbackEntry->MeshRotation) * MakeCellTransform(X, Y, 1, 1, 0.f, CeilingZ));
-					Claimed[CellIndex(X, Y)] = true;
-					++FallbackCount;
+					if (bMirrorAcross)
+					{
+						FallbackCount += PlaceMirroredPair(*FallbackEntry, X, Y, 1, 1);
+					}
+					else
+					{
+						GetOrCreateCeilingISMC(FallbackEntry->Mesh)->AddInstance(FTransform(FallbackEntry->MeshRotation) * MakeCellTransform(X, Y, 1, 1, 0.f, CeilingZ));
+						Claimed[CellIndex(X, Y)] = true;
+						++FallbackCount;
+					}
 				}
 				else
 				{
@@ -581,9 +674,32 @@ void AMasterRoom::PlaceCeilingMeshes_Implementation()
 		}
 	}
 
+	// Connector passages: same rows as the floor pass, at the ceiling height, from this CeilingData's
+	// 1 x N tiles. Mirrored ceilings are laid out normally here.
+	int32 ConnectorCellsCeiled = 0;
+	for (const FDoorPlacement& Door : ActivePlacement.Doors)
+	{
+		if (Door.ConnectorCells <= 0) continue;
+		const int32 Width = GetDoorWidthCells(GetEffectiveDoorData(Door));
+		for (int32 K = 0; K < Door.ConnectorCells; ++K)
+		{
+			FIntPoint Start;
+			bool      bAlongY = false;
+			GetConnectorRow(Door, K, Start, bAlongY);
+			const int32 Covered = FillCellRunWithTiles(CeilingData->CeilingMeshes, bUniform ? UniformEntry : nullptr,
+				Start, bAlongY, Width, CeilingZ, /*bCeiling*/ true, Stream);
+			ConnectorCellsCeiled += Covered;
+			if (Covered < Width)
+			{
+				DevLog->LogImportant(TEXT("PlaceCeilingMeshes: no CeilingData tile fits a connector row — add a 1x1 (or 1xN) entry"), EBGLogCategory::Mesh);
+			}
+		}
+	}
+
 	DevLog->LogStatistic(TEXT("Ceiling instances placed"),  PlacedCount,   EBGLogCategory::Mesh);
 	DevLog->LogStatistic(TEXT("Fallback 1x1 cells"),        FallbackCount, EBGLogCategory::Mesh);
 	DevLog->LogStatistic(TEXT("Skipped unfillable cells"),  SkippedCount,  EBGLogCategory::Mesh);
+	DevLog->LogStatistic(TEXT("Connector ceiling cells"),   ConnectorCellsCeiled, EBGLogCategory::Mesh);
 }
 void AMasterRoom::ApplyForcedPlacements_Implementation(){}  // floors: see PlaceForcedFloorMeshes (Step 3)
 
@@ -846,9 +962,11 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 	// module, CapLen cm wide, against the end of cell CapPos given by Side (the local Y sign of that end).
 	// Caps are authored for a shell that continues toward local +Y; bMirror mirrors each slot along the
 	// face (local Y) around its own centre for a shell toward -Y, as the Pack F demo map does, so it still
-	// faces into the room (a 180 degree turn would also flip its depth). BaseOffset is added to the
-	// module's PlacementOffset. Local +Y points toward higher FacePos on the South and East faces, toward
-	// lower FacePos on North and West (see MakeWallTransform).
+	// faces into the room (a 180 degree turn would also flip its depth). A mirrored cap also mirrors its
+	// own sideways offsets (the module's PlacementOffset.Y and each slot's Adjust.Offset.Y), so one value
+	// moves the caps at both ends the same distance toward (or away from) what they close. BaseOffset
+	// (e.g. the door's DoorPlacementOffset) is added as is. Local +Y points toward higher FacePos on the
+	// South and East faces, toward lower FacePos on North and West (see MakeWallTransform).
 	auto PlaceCapStack = [&](const FWallModule& Cap, ERoomFace CapFace, int32 CapPos, float CapLen,
 		float Side, bool bMirror, const FVector& BaseOffset)
 	{
@@ -860,7 +978,8 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 			{ Cap.TopMesh,     &Cap.TopMeshAdjust,     0.f                        },
 		};
 		const int32 NumSlots = Cap.bUseBaseMeshOnly ? 1 : UE_ARRAY_COUNT(Slots);
-		const FVector CapOffset = BaseOffset + Cap.PlacementOffset + FVector(0.f, Side * (50.f - CapLen * 0.5f), 0.f);
+		const FVector ModOffset = bMirror ? Cap.PlacementOffset * FVector(1.f, -1.f, 1.f) : Cap.PlacementOffset;
+		const FVector CapOffset = BaseOffset + ModOffset + FVector(0.f, Side * (50.f - CapLen * 0.5f), 0.f);
 
 		float Z = 0.f;
 		for (int32 i = 0; i < NumSlots; ++i)
@@ -872,8 +991,9 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 			FTransform Local = MakeSlotTransform(S.Mesh, *S.Adjust, EModuleAlign::Wall, Bounds);
 			if (bMirror)
 			{
-				// Mirror along the face (local Y) around the slot's own centre.
-				const FVector C(0.f, Bounds.GetCenter().Y, 0.f);
+				// Mirror along the face (local Y) around the slot's centre before its own Y offset, so the
+				// shape is mirrored in place and that offset comes out reversed.
+				const FVector C(0.f, Bounds.GetCenter().Y - S.Adjust->Offset.Y, 0.f);
 				const FMatrix M = Local.ToMatrixWithScale() * FTranslationMatrix(-C)
 					* FScaleMatrix(FVector(1.f, -1.f, 1.f)) * FTranslationMatrix(C);
 				Local.SetFromMatrix(M);
@@ -1105,7 +1225,71 @@ void AMasterRoom::PlaceWallMeshStacks_Implementation()
 		}
 	}
 
+	// Connector passages: a 1-wide module from this room's WallData on each side of every row, facing
+	// into the passage, its back on the far edge of the cell beside the door (the same way a wall sits in
+	// its ring cell). The module's PlacementOffset applies as usual.
+	int32 ConnectorWalls = 0;
+	{
+		TArray<const FWallModule*> OneWide;
+		float OneWideWeight = 0.f;
+		for (const FWallModule& M : WallData->WallModules)
+		{
+			if (M.CellsWide == 1 && IsWallModuleUsable(M))
+			{
+				OneWide.Add(&M);
+				OneWideWeight += (M.Weight > 0.f ? M.Weight : 1.f);
+			}
+		}
+
+		for (const FDoorPlacement& Door : ActivePlacement.Doors)
+		{
+			if (Door.ConnectorCells <= 0) continue;
+			if (OneWide.IsEmpty())
+			{
+				DevLog->LogImportant(TEXT("PlaceWallMeshStacks: a connector needs a 1-wide module in WallData — its side walls are skipped"), EBGLogCategory::Wall);
+				break;
+			}
+
+			const int32 Width   = GetDoorWidthCells(GetEffectiveDoorData(Door));
+			const bool  bAlongY = (Door.Face == ERoomFace::North || Door.Face == ERoomFace::South);
+			// The low side (lower coordinate along the door) faces + along the door, the high side faces -,
+			// exactly like a West / East wall (door along Y) or a South / North wall (door along X).
+			const ERoomFace SideFaces[2]  = { bAlongY ? ERoomFace::West : ERoomFace::South,
+			                                  bAlongY ? ERoomFace::East : ERoomFace::North };
+			const float     SidePlanes[2] = { (Door.CellOffset - 1) * 100.f, (Door.CellOffset + Width + 1) * 100.f };
+
+			for (int32 K = 0; K < Door.ConnectorCells; ++K)
+			{
+				FIntPoint Start;
+				bool      bRowAlongY = false;
+				GetConnectorRow(Door, K, Start, bRowAlongY);
+				const float Along = (bAlongY ? Start.X : Start.Y) * 100.f + 50.f;   // row centre across the door
+
+				for (int32 Side = 0; Side < 2; ++Side)
+				{
+					float Pick = Stream.FRand() * OneWideWeight;
+					const FWallModule* Mod = OneWide.Last();
+					for (const FWallModule* M : OneWide)
+					{
+						Pick -= (M->Weight > 0.f ? M->Weight : 1.f);
+						if (Pick <= 0.f) { Mod = M; break; }
+					}
+
+					const FRotator Rot(0.f, FBuildingMath::ToYawDegrees(SideFaces[Side]), 0.f);
+					const FVector  Base = bAlongY ? FVector(Along, SidePlanes[Side], 0.f) : FVector(SidePlanes[Side], Along, 0.f);
+					const FVector  Off  = Rot.RotateVector(Mod->PlacementOffset);
+					PlaceModuleStack(*Mod, EModuleAlign::Wall, [&](float Z)
+					{
+						return FTransform(Rot, Base + Off + FVector(0.f, 0.f, Z));
+					});
+					++ConnectorWalls;
+				}
+			}
+		}
+	}
+
 	DevLog->LogStatistic(TEXT("Wall stacks placed"),   StacksPlaced,     EBGLogCategory::Wall);
+	DevLog->LogStatistic(TEXT("Connector side walls"), ConnectorWalls,   EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Run caps placed"),      CapsPlaced,       EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Door meshes placed"),   DoorsPlaced,      EBGLogCategory::Wall);
 	DevLog->LogStatistic(TEXT("Door side caps placed"), DoorSideCaps,    EBGLogCategory::Wall);
@@ -1173,11 +1357,13 @@ UInstancedStaticMeshComponent* AMasterRoom::GetOrCreateFloorISMC(UStaticMesh* Me
 	return NewISMC;
 }
 
-UInstancedStaticMeshComponent* AMasterRoom::GetOrCreateCeilingISMC(UStaticMesh* Mesh)
+UInstancedStaticMeshComponent* AMasterRoom::GetOrCreateCeilingISMC(UStaticMesh* Mesh, bool bMirrored)
 {
+	const bool bReverseCulling = bMirrored && IsValid(Mesh) && !Mesh->IsNaniteEnabled();
+
 	for (UInstancedStaticMeshComponent* ISMC : CeilingISMCPool)
 	{
-		if (IsValid(ISMC) && ISMC->GetStaticMesh() == Mesh)
+		if (IsValid(ISMC) && ISMC->GetStaticMesh() == Mesh && ISMC->IsReverseCulling() == bReverseCulling)
 		{
 			return ISMC;
 		}
@@ -1185,6 +1371,7 @@ UInstancedStaticMeshComponent* AMasterRoom::GetOrCreateCeilingISMC(UStaticMesh* 
 
 	UInstancedStaticMeshComponent* NewISMC = NewObject<UInstancedStaticMeshComponent>(this);
 	NewISMC->SetStaticMesh(Mesh);
+	NewISMC->SetReverseCulling(bReverseCulling);
 	NewISMC->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
 	NewISMC->CreationMethod = EComponentCreationMethod::Instance;
 	AddInstanceComponent(NewISMC);
@@ -1276,6 +1463,59 @@ void AMasterRoom::ClaimCells(int32 X, int32 Y, int32 CellsX, int32 CellsY, TArra
 			Claimed[CellIndex(X + DX, Y + DY)] = true;
 		}
 	}
+}
+
+void AMasterRoom::GetConnectorRow(const FDoorPlacement& Door, int32 K, FIntPoint& OutStart, bool& bOutAlongY) const
+{
+	// North=+X / South=-X doors run along Y; East=+Y / West=-Y doors run along X. Row K sits K+1 cells
+	// outside the wall ring.
+	switch (Door.Face)
+	{
+	case ERoomFace::North: OutStart = FIntPoint(RoomGridSize.X + K, Door.CellOffset); bOutAlongY = true;  break;
+	case ERoomFace::South: OutStart = FIntPoint(-1 - K,             Door.CellOffset); bOutAlongY = true;  break;
+	case ERoomFace::East:  OutStart = FIntPoint(Door.CellOffset, RoomGridSize.Y + K); bOutAlongY = false; break;
+	default:               OutStart = FIntPoint(Door.CellOffset, -1 - K);             bOutAlongY = false; break;
+	}
+}
+
+int32 AMasterRoom::FillCellRunWithTiles(const TArray<FFloorMeshEntry>& Entries, const FFloorMeshEntry* UniformEntry,
+	FIntPoint Start, bool bAlongY, int32 Length, float Z, bool bCeiling, FRandomStream& Stream)
+{
+	int32 i = 0;
+	while (i < Length)
+	{
+		const int32 Remaining = Length - i;
+		auto Fits = [&](const FFloorMeshEntry& E)
+		{
+			return IsValid(E.Mesh) && FMath::Min(E.CellsX, E.CellsY) == 1 && FMath::Max(E.CellsX, E.CellsY) <= Remaining;
+		};
+		TArray<const FFloorMeshEntry*> Candidates;
+		if (UniformEntry && Fits(*UniformEntry)) Candidates.Add(UniformEntry);
+		else for (const FFloorMeshEntry& E : Entries) { if (Fits(E)) Candidates.Add(&E); }
+		if (Candidates.IsEmpty()) break;
+
+		float Total = 0.f;
+		for (const FFloorMeshEntry* E : Candidates) Total += (E->Weight > 0.f ? E->Weight : 1.f);
+		float Pick = Stream.FRand() * Total;
+		const FFloorMeshEntry* Entry = Candidates.Last();
+		for (const FFloorMeshEntry* E : Candidates)
+		{
+			Pick -= (E->Weight > 0.f ? E->Weight : 1.f);
+			if (Pick <= 0.f) { Entry = E; break; }
+		}
+
+		// Lay the tile's long side along the run, turning it 90 degrees if it is authored the other way.
+		const int32 Len = FMath::Max(Entry->CellsX, Entry->CellsY);
+		const int32 AX  = bAlongY ? 1 : Len;
+		const int32 AY  = bAlongY ? Len : 1;
+		const float Yaw = (Entry->CellsX == AX && Entry->CellsY == AY) ? 0.f : 90.f;
+		const FIntPoint C = bAlongY ? FIntPoint(Start.X, Start.Y + i) : FIntPoint(Start.X + i, Start.Y);
+		const FTransform Xform = FTransform(Entry->MeshRotation) * MakeCellTransform(C.X, C.Y, AX, AY, Yaw, Z);
+		if (bCeiling) GetOrCreateCeilingISMC(Entry->Mesh)->AddInstance(Xform);
+		else          GetOrCreateFloorISMC(Entry->Mesh)->AddInstance(Xform);
+		i += Len;
+	}
+	return FMath::Min(i, Length);
 }
 
 FTransform AMasterRoom::MakeCellTransform(int32 X, int32 Y, int32 CellsX, int32 CellsY, float Yaw, float Z) const

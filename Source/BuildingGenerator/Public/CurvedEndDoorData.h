@@ -21,7 +21,9 @@ class BUILDINGGENERATOR_API UCurvedEndDoorData : public UDoorData
 public:
 	// Stacked like a wall module (Base / Middle1 / Middle2 / Top, per-slot adjust, stack heights).
 	// CellsWide and Weight are ignored. PlacementOffset is added on top of the door's DoorPlacementOffset,
-	// so leave it at zero for caps that line up with the door and use it only to nudge them.
+	// so leave it at zero for caps that line up with the door and use it only to nudge them. Its Y (and
+	// each slot's Offset Y) is mirrored for the mirrored cap: a positive Y moves both caps toward the door,
+	// a negative Y moves both away from it.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "CurvedEndDoorData|SideCaps")
 	FWallModule SideCapModule;
 

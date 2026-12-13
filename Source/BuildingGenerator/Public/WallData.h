@@ -139,8 +139,9 @@ public:
 	// last cell of every wall run (the cells next to the corners) get a cap instead of a regular module:
 	// RunCapModule fills the corner-side RunCapLength cm of the cell and RunCapFillerModule (optional)
 	// fills the rest. Author the cap facing local -Y (out of the start of the run, X = into the room);
-	// at the other end of the run it is turned 180 degrees around its own centre. A run end next to a
-	// door or column gets no cap. CellsWide and Weight are ignored.
+	// at the other end of the run it is mirrored along the wall around its own centre, and so is its
+	// PlacementOffset Y (and each slot's Offset Y), so a Y offset moves both caps the same way relative
+	// to the run. A run end next to a door or column gets no cap. CellsWide and Weight are ignored.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "WallData|RunCaps")
 	FWallModule RunCapModule;
 

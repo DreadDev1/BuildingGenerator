@@ -47,7 +47,7 @@ the same building.
 |---|---|
 | `URoomData` | Defines a room style — references all sub-assets below. |
 | `UFloorData` | The set of floor meshes for a room style, with sizes and weights. |
-| `UCeilingData` | The set of ceiling meshes. Same format as FloorData. Ceiling height is controlled by `PreviewRoomHeightCm` on the `AMasterRoom` actor in the editor; at runtime it is driven by `AFloorManager::RoomHeightCm`. |
+| `UCeilingData` | The set of ceiling meshes. Same format as FloorData. Ceiling height is controlled by **Room Height (cm)** on the `AMasterRoom` actor in the editor; at runtime it is driven by `AFloorManager::RoomHeightCm`. |
 | `UWallData` | A pool of wall modules, each with its own mesh stack and footprint. |
 | `UDoorData` | Door mesh, interaction type, and sounds. *(Used in a later step)* |
 
@@ -85,14 +85,14 @@ No mesh assets are needed.
 
 1. Place an `AMasterRoom` actor anywhere in the level.
 2. Select it and open the **Details** panel.
-3. Under **MasterRoom | Debug**, find `PreviewPlacement`:
+3. Under **Room**, open **Room Settings**:
    - Set `SizeOverride` to `(6, 6)` (or any non-zero value).
    - Leave `RoomDataAsset` empty.
 4. Find the **Visualizer** component in the Details panel (listed under Components).
 5. Enable the following:
    - `bShowGrid` — draws green lines at every cell boundary.
    - `bShowCellStates` — draws a colored box inside each cell.
-6. Click the **PreviewRoom** button (found under **MasterRoom | Preview** in Details).
+6. Click the **Rebuild Room** button (found under **Room** in Details).
 
 **What you will see:**
 
@@ -124,7 +124,7 @@ A 6×6 room produces a 4×4 interior of Floor cells, a ring of Wall cells, and 4
 > `AMasterRoom`, coordinate labels are displayed when the delegate is wired — this is done
 > automatically when rooms are spawned via `AFloorManager::GenerateLayout`.
 
-**To reset:** Click the **ClearPreview** button. This removes all debug lines and clears
+**To reset:** Click the **Clear Room** button. This removes all debug lines and clears
 any placed mesh instances.
 
 ---
@@ -222,9 +222,9 @@ You need at least two meshes for a meaningful weighted test:
 
 1. Select your `AMasterRoom` actor in the level.
 2. Under **MasterRoom | Debug**:
-   - Set `PreviewPlacement.SizeOverride` to `(6, 6)` (or any size).
-   - Set `PreviewPlacement.RoomDataAsset` to `DA_RoomData_Test`.
-3. Click **PreviewRoom** (found under **MasterRoom | Preview** in Details).
+   - Set **Room Settings → SizeOverride** to `(6, 6)` (or any size).
+   - Set **Room Settings → RoomDataAsset** to `DA_RoomData_Test`.
+3. Click **Rebuild Room** (found under **Room** in Details).
 
 ---
 
@@ -234,7 +234,7 @@ You need at least two meshes for a meaningful weighted test:
   static mesh. With the two-entry setup above you should see two ISMC entries.
 - Mesh instances cover every interior Floor cell with no gaps and no overlapping geometry.
 - 1×2 tiles appear in both horizontal and vertical orientations across different seeds
-  (change `PreviewSeed` and click **PreviewRoom** again to see variation).
+  (change **Seed** and click **Rebuild Room** again to see variation).
 - 1×2 tiles never visually bleed into adjacent cells.
 - No mesh appears on Wall or Corner cells.
 
@@ -274,7 +274,7 @@ to the same value gives equal probability.
 Ceiling generation mirrors the floor fill exactly — same algorithm, same rotation logic,
 same fallback behavior. The only differences are:
 - Meshes come from a `UCeilingData` asset (referenced in `URoomData`).
-- Meshes are placed at `AMasterRoom::RoomHeightCm` above the floor (set via `PreviewRoomHeightCm` in the editor).
+- Meshes are placed at `AMasterRoom::RoomHeightCm` above the floor (set via **Room Height (cm)** in the editor).
 
 ---
 
@@ -343,18 +343,18 @@ height — which is the visible underside of the ceiling as seen from the room.
 ### Step 3 — Preview
 
 1. Select your `AMasterRoom` actor.
-2. Verify `PreviewPlacement.RoomDataAsset` is set to `DA_RoomData_Test` (under **MasterRoom | Debug**).
-3. Set `PreviewRoomHeightCm` on the `AMasterRoom` actor to `300`, or whatever matches the
+2. Verify **Room Settings → RoomDataAsset** is set to `DA_RoomData_Test` (under **Room**).
+3. Set **Room Height (cm)** on the `AMasterRoom` actor to `300`, or whatever matches the
    visual top of your wall stack (Base + Middle + Top mesh heights combined). This field is
    also under **MasterRoom | Debug**.
-4. Click **PreviewRoom** (under **MasterRoom | Preview**).
+4. Click **Rebuild Room** (under **Room**).
 
 **What to verify:**
 
 - The Components panel shows one or more entries under `CeilingISMCPool` — one per unique
   ceiling static mesh (same pool pattern as floors and walls).
-- Ceiling meshes appear at the correct height (matching `PreviewRoomHeightCm` on the actor).
-  If they appear at floor level, check that `PreviewRoomHeightCm` is non-zero on the actor.
+- Ceiling meshes appear at the correct height (matching **Room Height (cm)** on the actor).
+  If they appear at floor level, check that **Room Height (cm)** is non-zero on the actor.
 - Coverage: every interior Floor cell has a ceiling mesh directly above it. No gaps
   (unless a cell's fallback was skipped due to a missing 1×1 entry).
 - Rotation: with `AllowRotation = true`, 1×2 tiles appear in both orientations.
@@ -373,7 +373,7 @@ height — which is the visible underside of the ceiling as seen from the room.
 - `Skipped cells` only appears when no 1×1 entry exists and a cell could not be covered.
 
 With a mixed 1×2/2×2 pool and `AllowRotation = true`, `Fallback 1x1 cells` is typically zero.
-Change `PreviewSeed` to verify different configurations.
+Change **Seed** to verify different configurations.
 
 ---
 
@@ -503,8 +503,8 @@ use a thin box mesh (e.g. 100 × 10 × 100 cm).
 > | 150cm | `-50` |
 > | 200cm | `-100` |
 >
-> You can fine-tune this in the editor: click **PreviewRoom**, observe the wall overlap,
-> then adjust `PlacementOffset.X` on the module and click **PreviewRoom** again.
+> You can fine-tune this in the editor: click **Rebuild Room**, observe the wall overlap,
+> then adjust `PlacementOffset.X` on the module and click **Rebuild Room** again.
 > No recompile is needed — it reads from the data asset.
 
 > **Closing a gap between stacked pieces (BaseMeshStackHeight):**
@@ -532,8 +532,8 @@ use a thin box mesh (e.g. 100 × 10 × 100 cm).
 ### Step 4 — Preview
 
 1. Select your `AMasterRoom` actor in the level.
-2. Verify `PreviewPlacement.RoomDataAsset` is still set to `DA_RoomData_Test`.
-3. Click **PreviewRoom**.
+2. Verify **Room Settings → RoomDataAsset** is still set to `DA_RoomData_Test`.
+3. Click **Rebuild Room**.
 
 **What to verify:**
 
@@ -640,7 +640,7 @@ Press the **ClearLayout** button (under **FloorManager\|Actions** in Details). T
 all `AMasterRoom` actors spawned by this floor manager. Use it to reset before re-generating.
 
 **GenerateLayout** requires `OwningBuildingManager` to be set (Step 7). To test room generation
-before the BuildingManager is configured, use `AMasterRoom::PreviewRoom` directly (Step 3–4).
+before the BuildingManager is configured, use the room's **Rebuild Room** button directly (Step 3–4).
 
 ---
 
@@ -711,84 +711,137 @@ immediately without pressing the button again.
 
 ## 8. Step 7 — Generating a Full Building via ABuildingManager
 
-`ABuildingManager` is the root actor for the whole building. All floors and rooms are
-driven from a single `UBuildingData` DataAsset. You do **not** place `AFloorManager`
-actors in the level — they are spawned automatically when you press a button.
+`ABuildingManager` is the root actor for the whole building. It owns the building's
+floors: each floor is an `AFloorManager` that lives in the level, attached under the
+BuildingManager in the Outliner, and you set up each floor's corridors and rooms directly
+on it. (The old `UBuildingData` asset is no longer used.)
 
 ---
 
-### Step 1 — Create a UBuildingData Asset
+### Step 1 — Place ABuildingManager
 
-In the **Content Browser**, right-click → **Miscellaneous → Data Asset** → select
-`UBuildingData`. Name it something descriptive (e.g. `DA_Warehouse`, `DA_Office_4F`).
-
----
-
-### Step 2 — Configure Floors in the Asset
-
-Open the asset. In the **Floors** array, add one entry per floor (ground floor first).
-Each entry is a `FFloorDefinition`:
+Drag an `ABuildingManager` (or your Blueprint of it) into the level at the building's
+position. Everything is placed relative to it — move or turn it and the whole building
+follows. In **BuildingManager\|Layout** set:
 
 | Field | What to set |
 |---|---|
-| `FloorClass` | Leave null to use the default `AFloorManager`. Set to a subclass for special floors (e.g. `AStaircaseFloor`). |
-| `RoomHeightCm` | Height of every room on this floor in cm. 300 is a typical interior height. Must match the visual top of your wall stack. |
-| `FloorGridSize` | Maximum cell area for this floor (e.g. 20×20). Rooms that extend outside this boundary will fail PreviewLayout validation. |
-| `RoomPlacements` | The room layout for this floor. Add one entry per room — same setup as configuring `RoomPlacements` directly on a standalone `AFloorManager` (see Step 5 guide). |
-
-> **Multi-floor Z**: each floor's world Z is calculated automatically as the cumulative
-> sum of `RoomHeightCm` for all floors below it. Floor 0 = building base; floor 1 sits at
-> `Floor0.RoomHeightCm` cm above that; floor 2 sits at `Floor0 + Floor1` cm above, and so on.
+| `FloorGridSize` | The building footprint in cells (e.g. 30×20), shared by every floor. A corridor or room that reaches outside it is not built (red in the preview). The outer walls will follow it. |
+| `DefaultFloorHeightCm` | Height of the first floor. Each new floor starts with the height of the floor below. |
+| `FloorClass` | Leave empty for `AFloorManager`, or pick your FloorManager Blueprint. |
 
 ---
 
-### Step 3 — Place ABuildingManager and Assign the Asset
+### Step 2 — Add floors
 
-Drag an `ABuildingManager` actor into the level at the building's world position. All
-geometry is placed relative to this actor's location — the world origin is never used.
+Press **AddFloor** once per floor, ground floor first. Each press adds a FloorManager on
+top, named `<Building>_Floor<N>`, stacked at the height of the floors below. Change a
+floor's `RoomHeightCm` on its FloorManager and the floors above move with it.
+**RemoveTopFloor** removes the top floor and everything on it.
 
-In the **Details** panel, find **BuildingManager\|Layout** and assign your `UBuildingData`
-asset to `BuildingDataAsset`.
-
----
-
-### Step 4 — Set the Generation Seed
-
-Under **BuildingManager\|Generation**, set `GenerationSeed` to any integer. This single
-value drives all geometry randomization across every room and floor. The same seed always
-produces the same building — change it to get a different result.
+To work on one floor at a time, tick `bHiddenInEditor` on the other floors in the
+BuildingManager's **Floors** list. Hiding is editor-only; everything shows in play.
 
 ---
 
-### Step 5 — Plan Layouts with GenerateBuilding
+### Step 3 — Corridors first
 
-Press **GenerateBuilding** (under **BuildingManager\|Preview** in Details).
+Select a floor's FloorManager. In **CorridorPlacements** add one entry per corridor:
 
-This spawns `AFloorManager` actors from the DataAsset and draws **debug grid wireframes
-for all floors simultaneously** — no room geometry is generated. Because debug lines have
-no depth occlusion in the editor viewport, you can see every floor's grid at once regardless
-of their Z heights. Use this view to check floor extents and room footprint validity before
-committing to geometry.
-
-Each floor runs its `PreviewLayout` validation automatically. Red room boxes indicate
-layout problems — fix them in the DataAsset and press **GenerateBuilding** again.
-
----
-
-### Step 6 — Generate Full Geometry with SpawnBuilding
-
-When the layout looks correct, press **SpawnBuilding**.
-
-This re-spawns all `AFloorManager` actors from the DataAsset and generates full room
-geometry on every floor — floors, ceilings, walls, corners, and doors are all placed.
+| Field | What to set |
+|---|---|
+| `RoomClass` | Your corridor Blueprint (e.g. `MyMasterCorridor`), or leave empty for `AMasterCorridor`. |
+| `RoomDataAsset` | A **CorridorData** asset. |
+| `GridOrigin` | Where the corridor's footprint starts, in floor cells. The footprint includes the wall ring. |
+| `SizeOverride` | The **walkable** size in cells. The footprint is 2 cells bigger (one wall cell on each side). |
+| `Doors` | The doorway points. Rooms attach to these. Same rules as corridor doors (CellOffset counts from the wall ring, 0 is a corner). |
 
 ---
 
-### Step 7 — Clear Everything with ClearBuilding
+### Step 4 — Rooms snap to the doorways
 
-Press **ClearBuilding** to destroy all spawned `AFloorManager` actors, their rooms, and
-all floor grid previews in one step. The DataAsset is not modified — press
-**GenerateBuilding** or **SpawnBuilding** again to restore the building.
+In **RoomPlacements** add a room, set its `RoomClass`, `RoomDataAsset` and `SizeOverride`,
+then open **Attach** and tick `bAttachToCorridor`:
+
+| Field | What to set |
+|---|---|
+| `CorridorIndex` | Which corridor (its number in CorridorPlacements). |
+| `DoorIndex` | Which of that corridor's doors. |
+| `SlideCells` | 0 centres the room on the door. Slide it along the corridor wall with + / − values. |
+
+FloorManager places the room for you, right against the corridor, with its door lined up
+with the corridor's doorway: the two doorways meet back to back. You don't set the room's
+`GridOrigin` or its door on that side — the door is added using the corridor door's style,
+so both ends match. Rooms and corridors can use different packs; everything sits on whole
+cells, so nothing needs lining up by hand.
+
+**A gap between corridor and room (optional):** some packs have walls that reach further
+than one cell outside the corridor (Pack F's curved shells reach about 2 m), and they
+would run into the room. For those, set the FloorManager's `ConnectorCells` (0–4, default
+0) to leave that many cells between the corridor and its rooms. The corridor then builds
+a short passage across the gap in its own style: floor and ceiling tiles across the door's
+width and a 1-wide wall module on each side. For the passage the CorridorData needs 1×N
+tiles (1×1 at least) in its FloorData and CeilingData, and a 1-wide module in its
+WallData; the log says which is missing.
+
+Rooms without `Attach` are still placed by `GridOrigin` as before.
+
+**What gets built:** corridors are placed first, then rooms, each in list order. A
+corridor or room that reaches outside `FloorGridSize`, or lands on a corridor or room
+placed before it, is **not built**: it shows red in the preview and the log says why.
+Rooms attached to a corridor that isn't built are skipped too. To fix one, move it,
+shrink it, or slide it along its doorway.
+
+---
+
+### Step 5 — Preview with GenerateBuilding (or PreviewLayout on one floor)
+
+**GenerateBuilding** draws every visible floor without spawning anything:
+
+- **Cyan** — corridors. **Green** — rooms, attached ones where they will go
+  (labelled `> C0.D1` = corridor 0, door 1).
+- **Red** — will **not be built**, drawn where it would have gone and labelled
+  `NOT BUILT` (the log says why).
+- **Magenta** — built, but a door on a room placed by hand has nothing to meet (an
+  orphan door, a door that doesn't line up with its neighbour's, or an exterior door
+  away from the outside wall).
+- **Yellow** squares — corridor doorways. **Orange** — the passage in front of an
+  attached doorway (only when `ConnectorCells` is above 0).
+- **Dim yellow** — the gap around corridors (only when `ConnectorCells` is above 0).
+- **Dim green** — free cells, still available for rooms.
+
+Not built: a piece outside the footprint, a piece landing on an earlier one (or on its
+passage), an attachment to a corridor or door that doesn't exist or to a corridor that
+isn't built, two rooms on one doorway, and a room too small for its door. An attached
+room that can't be placed at all is only listed in the log.
+
+---
+
+### Step 6 — Generate with SpawnBuilding
+
+**SpawnBuilding** generates every floor: corridors first, then rooms, each attached
+under its FloorManager in the Outliner. Only what the preview shows in cyan, green or
+magenta is built.
+
+**Tweaking one room or corridor afterwards:** click it in the Outliner. Under **Room** its
+**Room Settings**, **Seed** and **Room Height (cm)** show exactly what built it (for an
+attached room: its real size and position and the door FloorManager added). Change what
+you need and press **Rebuild Room** to rebuild just that piece; pressing it without changes
+gives the same piece again. Grid Origin and Attach in there are only a record — the piece
+builds where the actor stands, so move it by dragging.
+
+> The floor's own list is not changed by this. Pressing **SpawnBuilding** (or the floor's
+> **GenerateLayout** / **ClearLayout**, or **ClearBuilding**) rebuilds every piece from the
+> floor's list and replaces the tweaked ones, so do hand changes after the last spawn. `GenerationSeed` (under
+**BuildingManager\|Generation**) drives all randomization; the same seed always gives
+the same building.
+
+---
+
+### Step 7 — Clear with ClearBuilding
+
+**ClearBuilding** removes everything the floors generated and all previews. The floors
+and their settings stay — press **SpawnBuilding** again to rebuild.
 
 ---
 
@@ -840,9 +893,9 @@ mesh at the flanking cells. Behavior summary:
 Pin a specific floor mesh to a cell and the room fills around it.
 
 1. On the MasterRoom, turn on the Visualizer's **bShowGrid**, **bShowCellStates** and **bShowCoordinates**
-   and press **PreviewRoom**. Each cell shows its `(X,Y)`.
+   and press **Rebuild Room**. Each cell shows its `(X,Y)`.
 2. Add an entry to **ForcedPlacements**:
-   - On the room's **PreviewPlacement** (or a FloorManager room placement) — this room only.
+   - On the room's **Room Settings** (or a FloorManager room placement) — this room only.
    - On the **RoomData** — every room that uses that RoomData.
 3. Fill in the entry:
    - **CellPosition** — the footprint's lowest `(X,Y)` cell, e.g. `4,8`.
@@ -852,7 +905,7 @@ Pin a specific floor mesh to a cell and the room fills around it.
      strip (0.5 x 4) counts as 1 x 4.
    - **RotationYaw** — 0 / 90 / 180 / 270. At 90 / 270 the footprint swaps (a 1 x 2 at 90 covers 2 x 1).
      The footprint always grows from the origin cell toward +X / +Y.
-4. Press **PreviewRoom** again. The forced cells show yellow and the random fill skips them.
+4. Press **Rebuild Room** again. The forced cells show yellow and the random fill skips them.
 
 The mesh is lined up by its own edges with the origin cell's low corner, so full-cell tiles fill their
 footprint exactly and half-cell strips sit flush against the origin cell's low X / low Y edge. A half-cell
@@ -866,17 +919,17 @@ DevLog prints why. Room-placement entries are placed before RoomData entries, so
 
 A MasterCorridor is a straight corridor built like a room (floor, ceiling, walls, doors, forced placements).
 
-1. Place a **MasterCorridor** actor and open **PreviewPlacement**:
+1. Place a **MasterCorridor** actor and open **Room Settings** (under **Room**):
    - **RoomDataAsset** — a CorridorData asset, e.g. `DA_Sci-Fi_A_Corridor` or `DA_Sci-Fi_F_Corridor`.
    - **SizeOverride** — the **walkable** size in cells, e.g. `20 x 8` (two 4-wide lanes). The walls are built
      *outside* that area, so 8 means 8 cells to walk in for every pack.
    - **Doors** — like rooms. Grid coordinates include the wall ring, so the walkable cells are 1..SizeX and
      1..SizeY and a door's CellOffset counts from that ring (e.g. cells 3..6 of an 8-wide end).
-2. Press **PreviewRoom**.
+2. Press **Rebuild Room**.
 
 The long sides use the CorridorData's **WallData** and **DoorData**; the two short ends use its **EndWallData**
 and **EndDoorData** (each empty = the long-side one). A door's own **DoorDataOverride** still wins.
-**CorridorHeightCm** sets the ceiling height (A 465, F 550); 0 uses PreviewRoomHeightCm.
+**CorridorHeightCm** sets the ceiling height (A 465, F 550); 0 uses Room Height (cm).
 
 **Run caps** (WallData → RunCaps): for shell walls such as Pack F, the cell at each end of a wall run gets a cap
 (`RunCapModule`, the first `RunCapLength` cm of the cell, facing out of the run) and `RunCapFillerModule` in the
@@ -896,6 +949,22 @@ Copy the pairings from the Pack F demo map, because the pieces are not all model
 The run cap is `Wall_B_End_05m` as both Base and Top, with Top adjust **Pitch -90**.
 `/Game/ClaudeReview/Corridors_F_Compare` has a slice of the demo map rebuilt next to the test corridors for comparison.
 
+**Pack A is not supported for corridors (set aside 2026-12-12).** Its pieces are built for one fixed 8 m corridor
+section, with ceilings lined up over the wall bays, bulkhead end walls and two floor levels, and the generator can't
+build that layout cleanly. Don't build corridors with Pack A for now. The note below is kept because MirroredCeilingData
+works for any pack whose ceiling halves mirror each other.
+
+**Mirrored ceilings (MirroredCeilingData), Pack A:** Pack A's ceiling tiles are made to meet as mirror images on
+the corridor's centre line: the two 4 m tiles across an 8-wide corridor are a tile and its mirror copy, so the
+window pattern joins in the middle. Use a **MirroredCeilingData** asset (create it as a Data Asset of class
+MirroredCeilingData) as the CorridorData's **CeilingData**. It has the same fields as CeilingData; the
+difference is that every tile is turned to face the centre line and the tiles on one half are mirrored for you.
+Tiles are placed in pairs, the same mesh on both sides, so the pattern always matches across the middle.
+- Leave **MeshRotation** at 0 for Pack A, and don't rely on **AllowRotation** (it is ignored here).
+- The halves only meet cleanly when the tiles split the width evenly, e.g. 4-wide tiles on an 8-wide corridor.
+- Keep `Ceiling_UponColumnA` out of the random pool: in the demo map those strips sit only above the wall
+  columns, so scattered at random they look out of place.
+
 **Curved doors in flat walls (CurvedEndDoorData):** Pack F's door (`Wall_BA_4m_Door`) is a piece of the curved
 shell. On the long sides the shell walls next to it hide its curved sides, so a plain DoorData is enough. On the
 flat end walls those sides are open, so use a **CurvedEndDoorData** asset (create it as a Data Asset of class
@@ -906,7 +975,9 @@ CurvedEndDoorData) and set it as the CorridorData's **EndDoorData**. It has ever
 
 The caps line up with the door on their own: they use the door's **DoorPlacementOffset**. Use the module's
 **PlacementOffset** only to nudge them. Set the cap up exactly like the run cap; the generator mirrors it for one
-of the two sides. A door against a corner gets its cap in the corner cell, unless the wall style has a corner piece.
+of the two sides, and mirrors its sideways nudge with it: **PlacementOffset Y** (and a slot's **Offset Y**) moves
+both caps by the same amount, a positive value toward the door and a negative value away from it. X and Z move
+both caps the same way. A door against a corner gets its cap in the corner cell, unless the wall style has a corner piece.
 No cap is placed where the neighbouring cell is another door, a column or a run cap.
 
 ## 9. Tips and Experiments
@@ -917,7 +988,7 @@ This section captures non-obvious usage patterns and experiments worth exploring
 
 ### Using MasterRoom SizeOverride for Corridors
 
-**Experiment:** Set `PreviewPlacement.SizeOverride` to `(18, 6)` on a `MasterRoom` actor
+**Experiment:** Set **Room Settings → SizeOverride** to `(18, 6)` on a `MasterRoom` actor
 and preview it with your existing wall, floor, and ceiling assets.
 
 The result is a narrow corridor — full floor and ceiling coverage, walls on both long sides,
@@ -928,7 +999,7 @@ can stand in for a hallway immediately without any additional code.
 - Use this to prototype corridor layouts and test how your wall modules tile over long runs.
 - Try different widths: `(length, 2)` for a tight 200cm-wide corridor, `(length, 3)` for a
   wider 300cm passage.
-- Door placement works normally — add a `FDoorPlacement` to `PreviewPlacement.Doors` to
+- Door placement works normally — add a `FDoorPlacement` to **Room Settings → Doors** to
   cut an opening in one of the long walls.
 
 > **Note for later:** A dedicated `AHallwayRoom` subclass is planned (CLAUDE.md Section 2,

@@ -212,6 +212,17 @@ private:
 	// Marks all cells in the (CellsX × CellsY) footprint at (X, Y) as claimed.
 	void ClaimCells(int32 X, int32 Y, int32 CellsX, int32 CellsY, TArray<bool>& Claimed);
 
+	// Connector passage in front of a door (FDoorPlacement::ConnectorCells): the first cell of row K
+	// (0 = the row next to the wall ring) and whether the row runs along Y. The rows lie outside the
+	// grid, so the coordinates can be negative or past RoomGridSize.
+	void GetConnectorRow(const FDoorPlacement& Door, int32 K, FIntPoint& OutStart, bool& bOutAlongY) const;
+
+	// Covers Length cells from Start (along Y if bAlongY, else along X) with 1 x N tiles picked by weight
+	// from Entries, or UniformEntry when it fits, at height Z, into the floor or ceiling ISMCs.
+	// Returns the number of cells covered (less than Length when no tile fits the rest).
+	int32 FillCellRunWithTiles(const TArray<FFloorMeshEntry>& Entries, const FFloorMeshEntry* UniformEntry,
+		FIntPoint Start, bool bAlongY, int32 Length, float Z, bool bCeiling, FRandomStream& Stream);
+
 	// Returns a component-local FTransform for a mesh with a BottomCenter pivot
 	// covering a (CellsX × CellsY) footprint whose origin cell is (X, Y).
 	// Z defaults to 0 (floor). Pass RoomHeightCm for ceiling placement.
@@ -223,7 +234,8 @@ private:
 
 	// Returns an existing ISMC from CeilingISMCPool whose static mesh matches Mesh,
 	// or creates, attaches, and registers a new one if none exists.
-	UInstancedStaticMeshComponent* GetOrCreateCeilingISMC(UStaticMesh* Mesh);
+	// bMirrored: as GetOrCreateWallISMC — mirrored non-Nanite instances get their own reversed-culling ISMC.
+	UInstancedStaticMeshComponent* GetOrCreateCeilingISMC(UStaticMesh* Mesh, bool bMirrored = false);
 
 	// Returns an existing ISMC from WallISMCPool whose static mesh matches Mesh,
 	// or creates, attaches, and registers a new one if none exists.
@@ -239,20 +251,26 @@ private:
 
 #if WITH_EDITORONLY_DATA
 	// ----------------------------------------------------------------
-	// In-editor preview (no PIE required)
-	// Set SizeOverride on PreviewPlacement to get a fixed grid without
-	// a RoomDataAsset. Enable bShowGrid / bShowCellStates on Visualizer.
+	// Room Settings — what this room is built from, shown on the actor.
+	// FloorManager fills these in when it builds the room (InitializeRoom copies the placement, seed and
+	// height here), so a generated room shows exactly what built it; edit them and press Rebuild Room to
+	// rebuild just this room. A room placed by hand is set up here directly. Pressing Spawn / Generate on the
+	// floor again replaces the room with the floor's version.
+	// GridOrigin and Attach are a record of where the floor put it: the room builds where the actor stands.
+	// The C++ names keep the old "Preview" prefix so values saved in existing levels still load; only the
+	// labels and the category changed. One plain category ("Room"): with these and the buttons in
+	// "MasterRoom|Debug" the Details panel showed the properties twice.
 	// ----------------------------------------------------------------
 
-	UPROPERTY(EditAnywhere, Category = "MasterRoom|Debug")
+	UPROPERTY(EditAnywhere, Category = "Room", meta = (DisplayName = "Room Settings"))
 	FRoomPlacement PreviewPlacement;
 
-	UPROPERTY(EditAnywhere, Category = "MasterRoom|Debug")
+	UPROPERTY(EditAnywhere, Category = "Room", meta = (DisplayName = "Seed"))
 	int32 PreviewSeed = 12345;
 
-	// Room height used during editor preview. Set this to match your wall stack height.
-	// At runtime this is authoritative from AFloorManager::RoomHeightCm via InitializeRoom().
-	UPROPERTY(EditAnywhere, Category = "MasterRoom|Debug")
+	// Height of this room in cm (ceiling height). Filled in from AFloorManager::RoomHeightCm when the floor
+	// builds the room; set it to match the wall stack for a room placed by hand.
+	UPROPERTY(EditAnywhere, Category = "Room", meta = (DisplayName = "Room Height (cm)"))
 	int32 PreviewRoomHeightCm = 300;
 #endif // WITH_EDITORONLY_DATA
 
@@ -270,10 +288,12 @@ private:
 	UTextRenderComponent* CreateDebugTextComponent(FVector WorldPosition, FString Text, FColor Color, float Scale);
 	void DestroyDebugTextComponent(UTextRenderComponent* TextComp);
 
-	UFUNCTION(CallInEditor, Category = "MasterRoom|Debug", meta = (DisplayPriority = "1"))
+	// Rebuilds this room from its Room Settings (see above).
+	UFUNCTION(CallInEditor, Category = "Room", meta = (DisplayName = "Rebuild Room", DisplayPriority = "1"))
 	void PreviewRoom();
 
-	UFUNCTION(CallInEditor, Category = "MasterRoom|Debug", meta = (DisplayPriority = "1"))
+	// Removes this room's meshes and debug drawing (the Room Settings stay).
+	UFUNCTION(CallInEditor, Category = "Room", meta = (DisplayName = "Clear Room", DisplayPriority = "1"))
 	void ClearPreview();
 #endif // WITH_EDITOR
 };

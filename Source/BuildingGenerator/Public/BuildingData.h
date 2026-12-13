@@ -6,9 +6,11 @@
 #include "RoomPlacement.h"
 #include "BuildingData.generated.h"
 
+// PARKED (2026-12-13): floors now live in the level as AFloorManager actors owned by ABuildingManager
+// (AddFloor), so nothing reads UBuildingData any more. Kept so existing assets still load; it may come
+// back as an optional "save building as preset".
+//
 // Per-floor configuration stored in UBuildingData.
-// BuildingManager iterates this array and spawns one AFloorManager per entry,
-// positioning each at the correct Z based on the cumulative height of floors below it.
 USTRUCT(BlueprintType)
 struct BUILDINGGENERATOR_API FFloorDefinition
 {
@@ -34,8 +36,7 @@ struct BUILDINGGENERATOR_API FFloorDefinition
 	TArray<FRoomPlacement> RoomPlacements;
 };
 
-// Designer-authored building configuration. One asset = one building type.
-// Assign to ABuildingManager::BuildingDataAsset and click GenerateBuilding.
+// Designer-authored building configuration. One asset = one building type. Parked — see above.
 UCLASS(BlueprintType)
 class BUILDINGGENERATOR_API UBuildingData : public UDataAsset
 {

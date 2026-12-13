@@ -3,6 +3,10 @@
 #include "MasterRoom.h"
 #include "Net/UnrealNetwork.h"
 
+#if WITH_EDITOR
+#include "ScopedTransaction.h"
+#endif
+
 ABuildingManager::ABuildingManager()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -46,71 +50,44 @@ AMasterRoom* ABuildingManager::RequestRoomSpawn(
 }
 
 // ============================================================
-// Floor Manager Spawning
+// Floors
 // ============================================================
 
-bool ABuildingManager::SpawnFloorManagersFromAsset()
+void ABuildingManager::RestackFloors()
 {
-	if (!IsValid(BuildingDataAsset))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("ABuildingManager::SpawnFloorManagersFromAsset — BuildingDataAsset is not set"));
-		return false;
-	}
+	Floors.RemoveAll([](const FBuildingFloor& Entry) { return !IsValid(Entry.Floor); });
 
-	if (BuildingDataAsset->Floors.IsEmpty())
+	float Height = 0.f;
+	for (int32 i = 0; i < Floors.Num(); ++i)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("ABuildingManager::SpawnFloorManagersFromAsset — BuildingDataAsset has no floors defined"));
-		return false;
-	}
-
-	// Destroy any previously spawned floor managers and their rooms
-	for (TObjectPtr<AFloorManager>& Floor : SpawnedFloorManagers)
-	{
-		if (IsValid(Floor))
+		AFloorManager* Floor = Floors[i].Floor;
+#if WITH_EDITOR
+		Floor->Modify();
+#endif
+		Floor->FloorIndex    = i;
+		Floor->FloorGridSize = FloorGridSize;
+		if (Floor->GetAttachParentActor() != this)
 		{
-			Floor->ClearLayout();
-			Floor->Destroy();
+			Floor->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
 		}
+		Floor->SetActorRelativeRotation(FRotator::ZeroRotator);
+		Floor->SetActorRelativeLocation(FVector(0.f, 0.f, Height));
+		Height += static_cast<float>(Floor->RoomHeightCm);
 	}
-	SpawnedFloorManagers.Empty();
+}
 
-	UWorld* World = GetWorld();
-	if (!World) return false;
+void ABuildingManager::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
 
-	const FVector BuildingOrigin   = GetActorLocation();
-	float         CumulativeHeight = 0.f;
-
-	for (int32 i = 0; i < BuildingDataAsset->Floors.Num(); i++)
+#if WITH_EDITOR
+	// An editor hide is not saved with the level, so it is re-applied whenever the level loads or this
+	// actor is edited.
+	if (UWorld* World = GetWorld(); World && !World->IsGameWorld())
 	{
-		const FFloorDefinition& Def = BuildingDataAsset->Floors[i];
-
-		// Fall back to base AFloorManager if no subclass is specified
-		TSubclassOf<AFloorManager> FloorClass = Def.FloorClass
-			? Def.FloorClass
-			: TSubclassOf<AFloorManager>(AFloorManager::StaticClass());
-
-		const FTransform FloorTransform(
-			FRotator::ZeroRotator,
-			BuildingOrigin + FVector(0.f, 0.f, CumulativeHeight));
-
-		FActorSpawnParameters Params;
-		Params.Owner = this;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-
-		AFloorManager* Floor = World->SpawnActor<AFloorManager>(FloorClass, FloorTransform, Params);
-		if (IsValid(Floor))
-		{
-			Floor->FloorIndex     = i;
-			Floor->RoomHeightCm   = Def.RoomHeightCm;
-			Floor->FloorGridSize  = Def.FloorGridSize;
-			Floor->RoomPlacements = Def.RoomPlacements;
-			SpawnedFloorManagers.Add(Floor);
-		}
-
-		CumulativeHeight += static_cast<float>(Def.RoomHeightCm);
+		ApplyFloorVisibility();
 	}
-
-	return SpawnedFloorManagers.Num() > 0;
+#endif
 }
 
 // ============================================================
@@ -119,44 +96,126 @@ bool ABuildingManager::SpawnFloorManagersFromAsset()
 
 #if WITH_EDITOR
 
-void ABuildingManager::GenerateBuilding()
+void ABuildingManager::AddFloor()
 {
-	if (!SpawnFloorManagersFromAsset()) return;
+	UWorld* World = GetWorld();
+	if (!World) return;
 
-	for (TObjectPtr<AFloorManager>& Floor : SpawnedFloorManagers)
+	const FScopedTransaction Transaction(NSLOCTEXT("BuildingGenerator", "AddFloor", "Add Floor"));
+	Modify();
+
+	FActorSpawnParameters Params;
+	Params.Owner         = this;
+	Params.OverrideLevel = GetLevel();
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	const TSubclassOf<AFloorManager> Class = FloorClass ? FloorClass : TSubclassOf<AFloorManager>(AFloorManager::StaticClass());
+	AFloorManager* Floor = World->SpawnActor<AFloorManager>(Class, GetActorTransform(), Params);
+	if (!IsValid(Floor)) return;
+
+	const AFloorManager* Below = Floors.Num() > 0 ? Floors.Last().Floor.Get() : nullptr;
+	Floor->RoomHeightCm = IsValid(Below) ? Below->RoomHeightCm : DefaultFloorHeightCm;
+	Floor->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
+	Floor->SetActorLabel(FString::Printf(TEXT("%s_Floor%d"), *GetActorLabel(), Floors.Num()));
+
+	FBuildingFloor& Entry = Floors.AddDefaulted_GetRef();
+	Entry.Floor = Floor;
+	RestackFloors();
+}
+
+void ABuildingManager::RemoveTopFloor()
+{
+	if (Floors.IsEmpty()) return;
+
+	const FScopedTransaction Transaction(NSLOCTEXT("BuildingGenerator", "RemoveTopFloor", "Remove Top Floor"));
+	Modify();
+
+	AFloorManager* Top = Floors.Last().Floor;
+	Floors.Pop();
+	if (IsValid(Top))
 	{
-		if (IsValid(Floor))
+		Top->ClearLayout();
+		Top->ClearPreview();
+		if (UWorld* World = GetWorld())
 		{
-			Floor->PreviewLayout();
+			World->EditorDestroyActor(Top, /*bShouldModifyLevel*/ true);
 		}
 	}
+	RestackFloors();
+	if (bPreviewShown) RedrawFloorPreviews();
+}
+
+void ABuildingManager::GenerateBuilding()
+{
+	RestackFloors();
+	bPreviewShown = true;
+	RedrawFloorPreviews();
 }
 
 void ABuildingManager::SpawnBuilding()
 {
-	if (!SpawnFloorManagersFromAsset()) return;
-
-	for (TObjectPtr<AFloorManager>& Floor : SpawnedFloorManagers)
+	RestackFloors();
+	for (FBuildingFloor& Entry : Floors)
 	{
-		if (IsValid(Floor))
+		if (IsValid(Entry.Floor))
 		{
-			Floor->GenerateLayoutWith(this);
+			Entry.Floor->GenerateLayoutWith(this);
 		}
 	}
 }
 
 void ABuildingManager::ClearBuilding()
 {
-	for (TObjectPtr<AFloorManager>& Floor : SpawnedFloorManagers)
+	for (FBuildingFloor& Entry : Floors)
 	{
-		if (IsValid(Floor))
+		if (IsValid(Entry.Floor))
 		{
-			Floor->ClearLayout();
-			Floor->ClearPreview();
-			Floor->Destroy();
+			Entry.Floor->ClearLayout();
+			Entry.Floor->ClearPreview();
 		}
 	}
-	SpawnedFloorManagers.Empty();
+	bPreviewShown = false;
+}
+
+void ABuildingManager::ApplyFloorVisibility()
+{
+	for (FBuildingFloor& Entry : Floors)
+	{
+		if (IsValid(Entry.Floor))
+		{
+			Entry.Floor->SetFloorHiddenInEditor(Entry.bHiddenInEditor);
+		}
+	}
+	if (bPreviewShown) RedrawFloorPreviews();
+}
+
+void ABuildingManager::RedrawFloorPreviews()
+{
+	// Debug lines are flushed for the whole world, so clear every floor once, then draw the visible ones.
+	for (FBuildingFloor& Entry : Floors)
+	{
+		if (IsValid(Entry.Floor)) Entry.Floor->ClearPreview();
+	}
+	for (FBuildingFloor& Entry : Floors)
+	{
+		if (IsValid(Entry.Floor) && !Entry.bHiddenInEditor) Entry.Floor->DrawPreview();
+	}
+}
+
+void ABuildingManager::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+{
+	Super::PostEditChangeProperty(PropertyChangedEvent);
+
+	const FName Member = PropertyChangedEvent.GetMemberPropertyName();
+	if (Member == GET_MEMBER_NAME_CHECKED(ABuildingManager, FloorGridSize))
+	{
+		RestackFloors();
+		if (bPreviewShown) RedrawFloorPreviews();
+	}
+	else if (Member == GET_MEMBER_NAME_CHECKED(ABuildingManager, Floors))
+	{
+		ApplyFloorVisibility();
+	}
 }
 
 #endif // WITH_EDITOR

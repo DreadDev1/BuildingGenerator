@@ -21,6 +21,9 @@ stop and ask before writing code. Do not make architectural assumptions.
 An open-world, enterable building generation system for Unreal Engine 5 (currently 5.8).
 Buildings are placed at arbitrary world locations — never at world origin.
 Target: C++ with full Blueprint exposure. Multiplayer baseline: 4-player co-op.
+**BuildingManager is an editor-only authoring tool (Kameen, 2026-12-13; the intent from the start).** It does the
+heavy lifting of placing a building's meshes; designers then adjust by hand and save the result in the level.
+Buildings are never generated at runtime (not a roguelike): the game loads them as ordinary saved level content.
 Single-player must also work without code changes.
 The project is coded in Rider IDE. C++ is the primary language; Blueprints are for
 designer access only, not for core logic.
@@ -40,15 +43,19 @@ ABuildingManager          — root actor, placed in world by designer
 
 ### ABuildingManager
 - Placed by designer at any world location. Origin = ActorLocation. Never world 0,0,0.
-- Sole caller of SpawnActor for AFloorManager and AMasterRoom instances.
-- Only spawns under HasAuthority(). Clients never call SpawnActor for these classes.
-- Reads floor layout from BuildingDataAsset (UBuildingData*). Designers configure all
-  floors and room placements in that DataAsset — no AFloorManager actors are placed in the level.
-- SpawnFloorManagersFromAsset() (private) spawns one AFloorManager per FFloorDefinition entry,
-  positioning each at the **cumulative Z** of all floors below it (sum of RoomHeightCm values,
-  not FloorIndex × a single height). Sets FloorIndex, RoomHeightCm, FloorGridSize, RoomPlacements
-  on each spawned actor immediately after spawn.
-- Holds SpawnedFloorManagers (TArray, runtime-only, BlueprintReadOnly — not designer-set).
+- **Owns its floors in the level (2026-12-13).** `Floors` (TArray<FBuildingFloor>: `Floor` = an
+  AFloorManager, read-only; `bHiddenInEditor`) is the only floor list. `AddFloor` (CallInEditor) spawns a
+  FloorManager (`FloorClass`, default AFloorManager), attaches it to the BuildingManager and labels it;
+  `RemoveTopFloor` clears and destroys the top one. Floors are edited directly on their FloorManager.
+- `FloorGridSize` (cells) is the building footprint, pushed to every floor; the outer walls follow it.
+  `DefaultFloorHeightCm` is the first floor's height; new floors copy the floor below.
+- `RestackFloors()` drops dead entries and sets each floor's FloorIndex, FloorGridSize and relative Z =
+  the **cumulative** RoomHeightCm of the floors below. Called by Add/Remove, SpawnBuilding,
+  GenerateBuilding, a FloorGridSize edit, and AFloorManager when its RoomHeightCm changes.
+- Per-floor hide (`bHiddenInEditor`) uses SetIsTemporarilyHiddenInEditor on the floor and what it spawned;
+  re-applied in OnConstruction because it is not saved. Previews of visible floors are redrawn.
+- Sole caller of SpawnActor for AMasterRoom instances (RequestRoomSpawn). Only spawns under HasAuthority().
+  Clients never call SpawnActor for these classes.
 - Holds GenerationSeed (int32, Replicated). All geometry derives from this seed.
 - Owns the exterior wall mesh (separate UStaticMesh* from UWallData).
 - After all rooms on a floor generate, detects exterior-facing wall cells and:
@@ -57,22 +64,49 @@ ABuildingManager          — root actor, placed in world by designer
 - Validates the vertical connection graph (staircases/elevators) before any generation.
 
 ### AFloorManager
-- Spawned at runtime by ABuildingManager::SpawnFloorManagersFromAsset(). Not placed in the
-  level by designers. Properties are pushed from FFloorDefinition immediately after spawn.
-- Holds TArray<FRoomPlacement> RoomPlacements — set by BuildingManager from DataAsset.
-- Holds RoomHeightCm (int32) — all rooms on this floor share this height.
-- Does NOT spawn actors directly. Routes through ABuildingManager::RequestRoomSpawn().
+- Lives in the level, made by ABuildingManager::AddFloor and attached to it (FloorIndex and
+  FloorGridSize are set by the BuildingManager).
+- `CorridorPlacements` (TArray<FRoomPlacement>) — corridors, built first. RoomClass empty =
+  AMasterCorridor; RoomDataAsset a UCorridorData; GridOrigin = footprint origin incl. the wall ring;
+  SizeOverride = walkable size (footprint = walkable + 2); Doors = the doorway points.
+- `RoomPlacements` — rooms. A room with `Attach.bAttachToCorridor` is placed by FloorManager (see
+  ResolveLayout); otherwise by GridOrigin as before.
+- `ConnectorCells` (0..4, default 0) — cells between a corridor and the rooms attached to it. 0 = the room
+  sits against the corridor and the two doorways meet back to back (designers' choice, 2026-12-13); >0 for
+  packs whose walls reach past one cell (Pack F shells), with a passage built across the gap.
+- `ResolveLayout(OutCorridors, OutRooms, OutErrors, OutCorridorResults, OutRoomResults)` — what gets
+  spawned; one `ELayoutResult` (Built / Unplaced / Blocked) per corridor and room. Corridors first, then
+  rooms, in list order: a piece that leaves FloorGridSize or overlaps an earlier claim (corridor, room, or
+  an attached room's passage) is Blocked. For each attached room: the corridor door's DoorData (override →
+  EndDoorData on ends → DoorData) and width; room size = SizeOverride or MinRoomSize (written into the
+  copy; no rotation); room door offset = centred minus `SlideCells`, clamped off the corners; room
+  GridOrigin = ConnectorCells beyond the corridor footprint, door lined up. Only when it fits: adds the
+  room's door (opposite face, same DoorData), sets `ConnectorCells` on the corridor door, marks the
+  doorway used. Unplaced: bad corridor/door index, corridor not built, doorway used twice, room too small.
+  Only Built entries are spawned (SpawnLayout) — the preview and the spawn use the same rules.
+- Holds RoomHeightCm (int32) — all rooms on this floor share this height; editing it restacks the building.
+- Does NOT spawn actors directly in normal use. Routes through ABuildingManager::RequestRoomSpawn().
+  `SpawnLayout` spawns corridors then rooms, relative to the floor's transform, and attaches each to the
+  floor (hidden too if the floor is hidden).
 - GenerateLayoutWith(ABuildingManager*) — non-editor method, called by ABuildingManager::SpawnBuilding.
   Also the server-side entry point for Step 8+ multiplayer generation.
 - GenerateLayout() (CallInEditor) — standalone editor test: spawns rooms with seed 0 without
   needing a BuildingManager. For per-floor testing only.
-- ClearLayout() — non-editor, BlueprintCallable+CallInEditor. Destroys SpawnedRooms.
-- Provides WITH_EDITOR PreviewLayout and ClearPreview buttons (CallInEditor).
+- ClearLayout() — non-editor, BlueprintCallable+CallInEditor. Destroys SpawnedRooms (rooms and corridors).
+- Provides WITH_EDITOR PreviewLayout (= ClearPreview + DrawPreview) and ClearPreview buttons.
+  `DrawPreview` draws without flushing so BuildingManager can draw several floors; note that
+  ClearPreview flushes persistent debug lines for the whole world.
 - Runs validation pass in PreviewLayout — see Section 9 for validation rules.
 
 ### AMasterRoom
 - Owns all ISMCs: FloorISMC, CeilingISMC, FlavorISMC (fixed, created in constructor). WallISMCPool (TArray) populated dynamically during PlaceWallMeshStacks — one ISMC per unique static mesh encountered.
-- Receives FRoomPlacement and GenerationSeed via InitializeRoom() after spawn.
+- Receives FRoomPlacement and GenerationSeed via InitializeRoom() after spawn. InitializeRoom also copies
+  them (and the height) into the actor's editable **Room Settings** (`PreviewPlacement` / `PreviewSeed` /
+  `PreviewRoomHeightCm`, editor-only; Details category "Room", buttons **Rebuild Room** = `PreviewRoom()` and
+  **Clear Room** = `ClearPreview()`), so a generated room shows what built it and can be rebuilt alone
+  (2026-12-13). C++ names keep "Preview" so saved values load; labels via DisplayName. The category has no
+  "|" (with the buttons in "MasterRoom|Debug" the Details panel showed the properties twice). A floor-level
+  Spawn / Generate replaces the room with the floor's version.
 - Runs 8-step GenerateRoomInterior sequence (see Section 5).
 - Door placement is fully manual — declared in FRoomPlacement.Doors array.
 - GenerationType (Uniform or BSP) comes from URoomData asset.
@@ -113,7 +147,9 @@ URoomData                        ← one asset per room style
 
 ### UBuildingData / FFloorDefinition
 
-`UBuildingData` is a `UDataAsset` assigned to `ABuildingManager::BuildingDataAsset`. It holds
+**PARKED (2026-12-13):** nothing reads it since floors live in the level (ABuildingManager::Floors).
+Kept so existing assets load; may return as an optional "save building as preset".
+`UBuildingData` was a `UDataAsset` assigned to `ABuildingManager::BuildingDataAsset` (removed). It holds
 the full floor/room layout for one building type. `BuildingData.h` includes `FloorManager.h`
 (for `TSubclassOf<AFloorManager>`); `FloorManager.h` does NOT include `BuildingData.h` — no
 circular dependency.
@@ -270,6 +306,22 @@ struct FDoorPlacement
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
     bool bIsExteriorDoor = false;
+
+    // Passage length in cells built outside this door in the room's own style (FloorData / CeilingData
+    // 1 x N tiles across the door width, a 1-wide WallData module on each side, facing in). Set by
+    // AFloorManager on corridor doors with a room attached. 0 = none.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    int32 ConnectorCells = 0;
+};
+
+// FRoomPlacement::Attach — snaps a room to a corridor doorway (rooms only).
+USTRUCT(BlueprintType)
+struct FRoomAttachment
+{
+    bool  bAttachToCorridor = false;
+    int32 CorridorIndex = 0;   // into AFloorManager::CorridorPlacements
+    int32 DoorIndex = 0;       // into that corridor's Doors
+    int32 SlideCells = 0;      // slide the room along the doorway wall; 0 = centred
 };
 ```
 
@@ -311,16 +363,41 @@ cells (wall ring / out of range), or overlaps an earlier forced entry. Wall-modu
   (FWallModule, stacked like a run cap) + `SideCapLength` (50). PlaceWallMeshStacks puts one cap in each cell
   next to the door, in the SideCapLength cm touching it, offset by DoorPlacementOffset + the module's
   PlacementOffset; authored for the door at local +Y, the other side mirrored (shared `PlaceCapStack` with
-  the run caps). A corner cell takes the cap unless WallData has corner geometry; skipped where that cell is a door span, column or run cap. Plain UDoorData is
+  the run caps). A mirrored cap also mirrors its own Y offsets (the module's PlacementOffset.Y and each slot's
+  Adjust Offset.Y; BaseOffset/DoorPlacementOffset is not mirrored), so +Y moves both side caps toward the door. A corner cell takes the cap unless WallData has corner geometry; skipped where that cell is a door span, column or run cap. Plain UDoorData is
   unchanged.
+- `UMirroredCeilingData : UCeilingData` (no new fields; written for Pack A, kept for any pack whose ceiling halves mirror): PlaceCeilingMeshes turns each tile so
+  its local -Y edge faces the centre line across the room's short axis (yaw 0 when the width runs along Y,
+  -90 when along X; footprint follows) and mirrors tiles whose centre is on the low half across that axis,
+  around the tile centre. Tiles go in pairs (same mesh on the mirrored cells). AllowRotation ignored; MeshRotation applied first. Mirrored ceiling instances use
+  `GetOrCreateCeilingISMC(Mesh, bMirrored)` (reversed-culling ISMC, as walls).
 - `UWallData::RunCapModule / RunCapFillerModule / RunCapLength`: the first and last cell of each wall run
   get a cap (authored for the local -Y end; the +Y end gets it mirrored in local Y around its own centre,
-  as the Pack F demo does — a 180 turn would flip its depth) plus a filler
+  Y offsets included, as the Pack F demo does — a 180 turn would flip its depth) plus a filler
   for the rest of the cell. Skipped next to doors / columns. Known limitation (documented for designers, not
   coded): a door in the first or last walkable cell of a run replaces that run cap and opens the shell at the
   end wall, so Pack F side doors use CellOffset 2 .. walkable length - DoorWidth.
 - Data: `/Game/BuildingKit/ModularSciFiEnv_A/CorridorDetails`, `/Game/BuildingKit/ModularSciFiEnv_F/CorridorDetails`.
   Test level: `/Game/ClaudeReview/Corridors_Phase1`.
+- **Pack A is set aside (2026-12-12).** Its demo corridors are fixed 8 m sections: ceilings that sit on the walls and
+  follow the 4 m wall + 1 m column bays, Pereborka bulkheads closing the ends over the corners, and two floor levels
+  (pits, raised walkways, stairs). Supporting it would need a separate builder for that pack. Its converted meshes and
+  CorridorDetails assets stay for reference; do not build on them unless Pack A is picked up again.
+- **FloorManager corridors, Stage 1 (2026-12-13):** corridors lead, rooms snap. Everything sits in whole
+  cells on one floor grid and is never nudged. Attached rooms sit against the corridor with the doorways
+  back to back (designers' choice, 2026-12-13); an optional ConnectorCells gap is for packs whose walls
+  reach past one cell, and the corridor builds the passage across it in its own style
+  (FDoorPlacement::ConnectorCells, AMasterRoom::GetConnectorRow / FillCellRunWithTiles, side walls in
+  PlaceWallMeshStacks). Pieces outside the floor or on an earlier piece are not built. Test level:
+  `/Game/ClaudeReview/Stage1_Test`. Next stages: "Randomize Corridors" (seeded corridor layout written into
+  CorridorPlacements) and an optional "Fill Rooms" (rooms fitted to free doorways). **Open: wall overlap at
+  0 gap.** Most packs build walls ~25 cm past their cells (B, D: PlacementOffset X -25), so a room against a
+  corridor overlaps the corridor's wall by ~50 cm (seen with B, C, D). Tried and **reverted (2026-12-13)**:
+  pulling the meeting wall, its corners and door in by their overhang (`MeetingFaces`) — designers rejected it
+  because it pushed the corner pieces into the walls they join. Moving the room away was rejected too (half a
+  cell off the grid, gap between the doors). Parked: shared walls,
+  look switches (column pairs, centred doors, spanning end pieces), corridor-to-corridor openings beyond
+  a door with no DoorMesh.
 - Pack F WallData pairings copy the demo map: `Wall_B_4m` top = Pitch -90, the other `Wall_B_*` tops = Roll 180;
   `Wall_B_4m` / `Wall_B_1m` are never bases; run cap `Wall_B_End_05m` top = Pitch -90.
   Mirrored wall instances (negative determinant) go to a separate non-Nanite ISMC with reversed culling
@@ -366,6 +443,10 @@ Both types place forced floor meshes first and fill around them.
 ---
 
 ## 7. Multiplayer Replication Rules — NEVER VIOLATE THESE
+
+> **Note (2026-12-13):** buildings are authored in the editor and saved in the level (Section 1), so the
+> seed replication / client-side regeneration below does not apply to them. What still matters at runtime is
+> gameplay on the saved building (door state, triggers). Section to be revised with Kameen.
 
 | Element | Rule |
 |---|---|
@@ -420,16 +501,9 @@ AMasterRoom* ABuildingManager::RequestRoomSpawn(
 }
 ```
 
-**Floor manager spawning** — called by `GenerateBuilding` / `SpawnBuilding` (see `SpawnFloorManagersFromAsset` in `BuildingManager.cpp`):
-```cpp
-// Key steps inside SpawnFloorManagersFromAsset():
-//   1. Destroy existing SpawnedFloorManagers (ClearLayout + Destroy each)
-//   2. For each FFloorDefinition in BuildingDataAsset->Floors:
-//        a. Spawn AFloorManager at (BuildingOrigin + FVector(0,0,CumulativeHeight))
-//        b. Set Floor->FloorIndex, RoomHeightCm, FloorGridSize, RoomPlacements
-//        c. CumulativeHeight += Def.RoomHeightCm
-//   3. Return false if BuildingDataAsset is null or Floors is empty
-```
+**Floors** — level actors made in the editor by `ABuildingManager::AddFloor` (FScopedTransaction,
+`OverrideLevel = GetLevel()`), attached to the BuildingManager and positioned by `RestackFloors()`
+(relative Z = sum of the RoomHeightCm of the floors below). Nothing spawns floors at runtime.
 
 ---
 
@@ -485,7 +559,7 @@ Rules of thumb:
   (`WITH_EDITORONLY_DATA` or `WITH_EDITOR`) or the packaged build won't compile.
 
 Examples in this project: `AFloorManager::Visualizer` and `AMasterRoom::Visualizer`
-(`WITH_EDITORONLY_DATA`), `AMasterRoom::PreviewRoomHeightCm` (`WITH_EDITORONLY_DATA`),
+(`WITH_EDITORONLY_DATA`), `AMasterRoom::PreviewRoomHeightCm` (`WITH_EDITORONLY_DATA`, shown as "Room Height (cm)"),
 the entire `UBGVisualizer` component (`WITH_EDITORONLY_DATA`), and the CallInEditor button
 functions below (`WITH_EDITOR` is acceptable for those since they are code, not data).
 
@@ -496,9 +570,17 @@ AFloorManager CallInEditor buttons:
 - ClearPreview — flushes all persistent debug lines and text components
 
 ABuildingManager CallInEditor buttons:
-- GenerateBuilding — SpawnFloorManagersFromAsset + PreviewLayout on each floor (grid only, no geometry)
-- SpawnBuilding — SpawnFloorManagersFromAsset + GenerateLayoutWith(this) on each floor (full geometry)
-- ClearBuilding — ClearLayout + ClearPreview + Destroy on each SpawnedFloorManager
+- AddFloor / RemoveTopFloor — add a floor on top / remove the top floor and what it generated
+- GenerateBuilding — RestackFloors + DrawPreview on every visible floor (no geometry)
+- SpawnBuilding — RestackFloors + GenerateLayoutWith(this) on every floor (full geometry)
+- ClearBuilding — ClearLayout + ClearPreview on every floor (the floors stay)
+
+AFloorManager PreviewLayout draws: floor grid; corridor footprints (cyan) and room footprints (green,
+attached rooms where they will go, labelled "> Cn.Dm"); red "NOT BUILT" = Blocked by ResolveLayout (drawn
+where it would go); magenta = built, but a door on a hand-placed room has nothing to meet (orphan /
+misaligned / exterior off the perimeter — warnings, not blockers); corridor doorways (yellow); the
+passage cells in front of attached doorways (orange); the ConnectorCells gap around corridors (dim
+yellow, only when > 0) and the free cells (dim green), merged into runs along X.
 
 Debug draw uses DrawDebugBox and DrawDebugString.
 TextRenderer coordinate display from the previous grid visualizer project
@@ -564,6 +646,11 @@ if (Target.bBuildEditor)
 
 ## 12. Open Questions (resolve before implementing affected systems)
 
+- **Runtime or editor?** **DECIDED (Kameen, 2026-12-13): editor-only.** BuildingManager generates floors,
+  corridors and rooms in the editor; designers fix things up by hand (e.g. the ~50 cm wall overlap where a
+  room meets a corridor) and save the building in the level. No runtime generation. Generated actors are
+  ordinary level actors; pressing Spawn / Clear again replaces them, so hand edits come after the last spawn.
+
 - **RoomHeight**: ~~fixed per building (BuildingManager), per floor (FloorManager),
   or per room style (URoomData/MasterRoom)?~~
   **DECIDED: Per floor.** AFloorManager::RoomHeightCm is authoritative. All AMasterRoom
@@ -595,7 +682,7 @@ if (Target.bBuildEditor)
 - **Ceiling Z source**: ~~UCeilingData had a per-asset RoomHeightCm field.~~
   **DECIDED: Removed.** Ceiling Z comes from `AMasterRoom::RoomHeightCm`, which is set by
   `InitializeRoom()` from `AFloorManager::RoomHeightCm`. For editor preview, `AMasterRoom`
-  exposes `PreviewRoomHeightCm` (`WITH_EDITORONLY_DATA`, in the "MasterRoom|Debug" Details
+  exposes `PreviewRoomHeightCm` (`WITH_EDITORONLY_DATA`, in the "Room" Details (label "Room Height (cm)")
   category). Designers set this to match the visual top of their wall stack.
 
 - **Existing UDataAsset files**: ~~confirm whether existing project data assets match the
@@ -629,9 +716,12 @@ if (Target.bBuildEditor)
   seed 0 directly — no BuildingManager needed). This eliminates the designer requirement to
   set a level-actor reference and removes any potential circular initialization order issues.
 
-- **FloorManager placement strategy**: ~~Should FloorManagers be placed in the level by
+- **FloorManager placement strategy (2026-12-13, Kameen):** **floors live in the level**, owned by
+  their BuildingManager (`Floors`, AddFloor / RemoveTopFloor, per-floor hide, building footprint), and
+  each FloorManager holds its corridors and rooms. UBuildingData is parked. This replaces the decision
+  below. ~~Should FloorManagers be placed in the level by
   the designer and referenced by ABuildingManager::FloorManagers array?~~
-  **REPLACED with DataAsset-driven spawning.** `ABuildingManager::FloorManagers`
+  **(Superseded) REPLACED with DataAsset-driven spawning.** `ABuildingManager::FloorManagers`
   (level-actor references) was removed. `ABuildingManager::BuildingDataAsset` (a
   `UBuildingData*`) is now the sole designer-set property. `SpawnFloorManagersFromAsset()`
   spawns one AFloorManager per `FFloorDefinition` entry at runtime, positioning each floor
@@ -652,7 +742,7 @@ Track progress here. Update this section as steps complete.
 - [x] **Step 5** — FRoomPlacement + FDoorPlacement structs + AFloorManager Details panel: AFloorManager class with RoomPlacements, RoomHeightCm, FloorGridSize, FloorIndex; SpawnedRooms runtime array; ClearLayout non-editor (BlueprintCallable+CallInEditor); WITH_EDITOR stubs for PreviewLayout/GenerateLayout/ClearPreview
 - [x] **Step 6** — WITH_EDITOR PreviewLayout debug visualization: draws full floor grid (outer boundary, interior lines, coordinate labels every 5 cells); draws each room footprint green/red; runs 5 validation checks (out of bounds, room overlap, orphan door, exterior door on non-perimeter face, misaligned shared doors); staircase landing check deferred to Step 10; persistent debug lines (Duration=-1), ClearPreview button flushes via FlushPersistentDebugLines + FlushDebugStrings
 - [x] **Step 7** — ABuildingManager authority + DataAsset-driven generation: RequestRoomSpawn (HasAuthority, AlwaysSpawn, FloorRoomHeightCm param); GenerationSeed (Replicated), GetLifetimeReplicatedProps; UBuildingData + FFloorDefinition (FloorClass, RoomHeightCm, FloorGridSize, RoomPlacements); SpawnFloorManagersFromAsset (cumulative Z, falls back to base AFloorManager class if FloorClass null); three editor buttons: GenerateBuilding (grids only via PreviewLayout), SpawnBuilding (geometry via GenerateLayoutWith), ClearBuilding; AFloorManager::GenerateLayoutWith (non-editor, called by BuildingManager); standalone GenerateLayout (CallInEditor, seed 0, no BuildingManager); OwningBuildingManager removed
-- [ ] **Step 8** — Multiplayer replication: seed replication, client-side regen, door RPC
+- [ ] **Step 8** — Multiplayer replication: seed replication, client-side regen, door RPC *(scope to revisit: buildings are editor-authored and saved, so seed regen does not apply — see Section 1)*
 - [ ] **Step 9** — BSP fill pass (port from existing Blueprint dungeon generator)
 - [ ] **Step 10** — AHallwayRoom, AStaircaseRoom subclasses
 - [ ] **Step 11** — Exterior wall separation (suppress interior ISM on perimeter faces)
